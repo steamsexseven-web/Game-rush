@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>ТИХИЙ ЧАС</title>
+</head>
+<body data-screen="loading">
+  <canvas id="c"></canvas>
+  <div id="loading"><h1>ТИХИЙ ЧАС</h1><p id="load-t">Загрузка санатория…</p><p class="tip">Играй в наушниках</p></div>
+
+  <section class="screen" data-s="menu">
+    <div class="title"><h1>ТИХИЙ ЧАС</h1><p>Санаторий «Рассвет», 1989</p></div>
+    <nav><button id="m-cont">Продолжить</button><button id="m-new">Новая игра</button><button id="m-set">Настройки</button><button id="m-help">Как играть</button></nav>
+    <p class="tip">Играй в наушниках и в темноте</p>
+  </section>
+
+  <section class="screen" data-s="hud">
+    <div id="objective"></div>
+    <div id="inv"></div>
+    <div id="zone"></div>
+    <div id="cross"></div>
+    <div id="prompt"></div>
+    <div id="msg"></div>
+    <div id="bars"><div id="bat" class="bar"><i>🔦</i><b><span id="bat-fill"></span></b></div><div id="sta" class="bar"><i>🫁</i><b><span id="sta-fill"></span></b></div></div>
+    <div id="locker"></div>
+    <div class="touch-ui">
+      <div id="joy"><div id="joy-knob"></div></div>
+      <button id="b-pause" class="tb">❚❚</button>
+      <div class="tbtns"><button id="b-light" class="tb">🔦</button><button id="b-crouch" class="tb">⤓</button><button id="b-run" class="tb">🏃</button><button id="b-use" class="tb big">✋</button></div>
+    </div>
+  </section>
+
+  <section class="screen modal" data-s="pause"><div class="panel"><h2>Пауза</h2><button id="p-resume">Продолжить</button><button id="p-set">Настройки</button><button id="p-menu">В главное меню</button></div></section>
+
+  <section class="screen modal" data-s="settings"><div class="panel">
+    <h2>Настройки</h2>
+    <label>Чувствительность<input id="s-sens" type="range" min="10" max="150" /></label>
+    <label>Громкость<input id="s-vol" type="range" min="0" max="100" /></label>
+    <label>Яркость<input id="s-bright" type="range" min="70" max="160" /></label>
+    <label>Графика<select id="s-q"><option value="low">Низкая</option><option value="medium">Средняя</option><option value="high">Высокая</option></select></label>
+    <button id="s-back">Готово</button>
+  </div></section>
+
+  <section class="screen modal" data-s="help"><div class="panel help">
+    <h2>Как играть</h2>
+    <p>Тебя заперли в заброшенном санатории. Найди <b>3 предохранителя</b> и <b>ключ-карту главврача</b>, открой котельную, подай ток на щит и беги к воротам в холле.</p>
+    <p><b>ПК:</b> WASD — ходьба, мышь — обзор, Shift — бег, C — присесть, F — фонарик, E — действие, Esc — пауза.</p>
+    <p><b>Телефон:</b> левая половина экрана — джойстик, правая — обзор, кнопки справа.</p>
+    <p><b>Санитар</b> слышит бег и хлопанье дверей, замечает свет фонарика. Прячься в шкафчиках — но не на его глазах.</p>
+    <button id="h-back">Понятно</button>
+  </div></section>
+
+  <section class="screen modal" data-s="note"><div class="paper"><h3 id="n-title"></h3><pre id="n-text"></pre><small id="n-count"></small><button id="n-close">Закрыть</button></div></section>
+
+  <section class="screen modal dark" data-s="dead"><div class="panel"><h2 class="red">ТЕБЯ НАШЛИ</h2><p>Тихий час ещё не закончился.</p><button id="d-retry">С последнего сохранения</button><button id="d-menu">В меню</button></div></section>
+
+  <section class="screen modal" data-s="won"><div class="panel"><h2>ТЫ ВЫБРАЛСЯ</h2><p>Ворота санатория остались позади. Сирена затихла. Где-то внутри он продолжает обход.</p><p id="w-stats"></p><button id="w-menu">В меню</button></div></section>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

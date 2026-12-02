@@ -1,0 +1,14 @@
+{
+  "name": "SLIME RUSH",
+  "short_name": "Slime Rush",
+  "description": "Escape Turbo Pig through Slime City! A 3D endless runner.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#1e1640",
+  "theme_color": "#6b4cff",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

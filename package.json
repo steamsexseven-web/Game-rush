@@ -1,0 +1,25 @@
+{
+  "name": "slime-rush",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "SLIME RUSH - 3D endless runner (Three.js + TypeScript + Vite)",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.49.1",
+    "@types/three": "0.170.0",
+    "typescript": "5.7.2",
+    "vite": "6.0.7",
+    "vitest": "2.1.8"
+  }
+}

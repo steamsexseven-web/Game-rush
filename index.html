@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#6b4cff" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <title>SLIME RUSH</title>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="loading">
+    <div class="logo"><span class="crown">👑</span><span class="l1">SLIME</span><span class="l2">RUSH</span></div>
+    <div class="load-track"><div id="load-bar"></div></div>
+    <p id="load-text">Loading...</p>
+  </div>
+  <div id="ui" data-screen="loading">
+    <!-- MENU -->
+    <section class="screen" data-screen="menu">
+      <header class="topbar">
+        <div class="pill"><span>🪙</span><b id="menu-coins">0</b></div>
+        <div class="pill"><span>💎</span><b id="menu-gems">0</b></div>
+        <button class="icon-btn" data-act="settings" aria-label="Settings">⚙️</button>
+      </header>
+      <div class="logo small"><span class="crown">👑</span><span class="l1">SLIME</span><span class="l2">RUSH</span></div>
+      <div class="best">Best <b id="menu-best">0</b></div>
+      <div class="menu-bottom">
+        <button class="btn play" data-act="play">PLAY</button>
+        <nav class="menu-grid">
+          <button class="tile" data-act="shop"><span>🛍️</span>Shop</button>
+          <button class="tile" data-act="missions"><span>🎯</span>Missions<em id="menu-missions-badge">0/3</em></button>
+          <button class="tile" data-act="achievements"><span>🏆</span>Awards</button>
+          <button class="tile" data-act="records"><span>📊</span>Records</button>
+        </nav>
+        <p class="hint">Tap the slime! Drag to spin it.</p>
+      </div>
+    </section>
+    <!-- HUD -->
+    <section class="screen" data-screen="hud">
+      <header class="hud-top">
+        <button class="icon-btn" data-act="pause" aria-label="Pause">⏸</button>
+        <div class="hud-col">
+          <div class="pill"><span>👑</span><b id="hud-score">0</b></div>
+          <div class="pill"><span>🪙</span><b id="hud-coins">0</b></div>
+        </div>
+        <div class="hud-col right">
+          <div class="pill mult" id="hud-mult">x1</div>
+          <div class="pill"><b id="hud-dist">0 m</b></div>
+        </div>
+      </header>
+      <div id="hud-chase" class="chase"><span class="pig">🐷</span><div class="track"><i></i></div><span class="me">🟢</span></div>
+      <div id="hud-letters" class="letters"></div>
+      <div id="hud-powers" class="powers"></div>
+      <div id="tutorial"></div>
+    </section>
+    <!-- PAUSE -->
+    <section class="screen modal" data-screen="pause">
+      <div class="panel"><h2>Paused</h2>
+        <button class="btn green" data-act="resume">Resume</button>
+        <button class="btn" data-act="menu">Main menu</button>
+      </div>
+    </section>
+    <!-- GAME OVER -->
+    <section class="screen modal" data-screen="gameover">
+      <div class="panel go">
+        <h2>Caught!</h2>
+        <div id="go-best" class="go-best"></div>
+        <div class="go-score" id="go-score">0</div>
+        <div class="go-row"><div><small>Distance</small><b id="go-dist">0</b></div><div><small>Coins</small><b id="go-coins">0</b></div></div>
+        <ul id="go-missions" class="go-missions"></ul>
+        <button class="btn gold" id="go-continue" data-act="continue">Continue 💎1</button>
+        <button class="btn green play" data-act="retry">Run again</button>
+        <button class="btn" data-act="menu">Menu</button>
+      </div>
+    </section>
+    <!-- SHOP -->
+    <section class="screen sheet" data-screen="shop">
+      <header class="sheet-head"><button class="icon-btn" data-act="back">←</button><h2>Shop</h2><div class="pill"><span>🪙</span><b id="shop-coins">0</b></div><div class="pill"><span>💎</span><b id="shop-gems">0</b></div></header>
+      <div class="tabs"><button data-tab="skin">Slimes</button><button data-tab="hat">Accessories</button><button data-tab="trail">Trails</button></div>
+      <div id="shop-list" class="list"></div>
+    </section>
+    <!-- MISSIONS -->
+    <section class="screen sheet" data-screen="missions">
+      <header class="sheet-head"><button class="icon-btn" data-act="back">←</button><h2>Missions</h2></header>
+      <div class="list"><h3>Daily</h3><div id="missions-daily"></div><h3>Long-term</h3><div id="missions-long"></div></div>
+    </section>
+    <!-- ACHIEVEMENTS -->
+    <section class="screen sheet" data-screen="achievements">
+      <header class="sheet-head"><button class="icon-btn" data-act="back">←</button><h2>Achievements</h2></header>
+      <div id="ach-list" class="list"></div>
+    </section>
+    <!-- RECORDS -->
+    <section class="screen sheet" data-screen="records">
+      <header class="sheet-head"><button class="icon-btn" data-act="back">←</button><h2>Records</h2></header>
+      <div class="list"><p id="records-stats" class="muted"></p><div id="records-list"></div></div>
+    </section>
+    <!-- SETTINGS -->
+    <section class="screen sheet" data-screen="settings">
+      <header class="sheet-head"><button class="icon-btn" data-act="back">←</button><h2>Settings</h2></header>
+      <div class="list settings">
+        <label>Master volume <input id="set-master" type="range" min="0" max="100" /></label>
+        <label>Music <input id="set-music" type="range" min="0" max="100" /></label>
+        <label>Effects <input id="set-sfx" type="range" min="0" max="100" /></label>
+        <label>Graphics
+          <select id="set-quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select>
+        </label>
+        <label class="row">Vibration <input id="set-haptics" type="checkbox" /></label>
+        <label class="row">Show FPS <input id="set-fps" type="checkbox" /></label>
+        <button class="btn danger small" data-act="reset">Reset progress</button>
+        <p class="muted">Controls: swipe ←/→ change lane, ↑ jump, ↓ slide. Keyboard: arrows/WASD, Space, P.</p>
+      </div>
+    </section>
+    <div id="toasts"></div>
+  </div>
+  <div id="debug-corner"></div>
+  <pre id="debug"></pre>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { EventBus } from './EventBus';
-import { CELL, NOISE, PLAYER, WALL_H } from './GameConfig';
+import { CELL, NOISE, PLAYER, WALL_H, setWallHeight } from './GameConfig';
 import { Random } from './Random';
 import { Cell, cellAt, fxw, fzw, type Layout } from '../world/Layout';
 import { ExitDoor } from '../world/DoorSystem';
@@ -17,7 +17,7 @@ import { Inventory, ITEM_INFO } from '../inventory/Inventory';
 import { SaveManager, type Settings } from '../systems/SaveManager';
 import { RunManager } from '../systems/RunManager';
 import { UI } from '../ui/UI';
-import { loadLobbyPBR, type LobbyPBR } from '../visuals/PBR';
+import { loadHabitationPBR, loadLobbyPBR, type LobbyPBR } from '../visuals/PBR';
 
 type Mode = 'menu' | 'loading' | 'play' | 'paused' | 'transition' | 'dying' | 'dead';
 interface ActiveLevel { def: LevelDef; layout: Layout; built: BuiltLevel; lights: LightingManager; door: ExitDoor; items: ItemSystem; enemy: Listener | null; t: number; }
@@ -42,12 +42,12 @@ export class Game {
     this.input = new PlayerInput(canvas, document.getElementById('ui')!);
     this.save = new SaveManager(typeof localStorage !== 'undefined' ? localStorage : null, this.input.touch);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = 1.35;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = this.exposure;
     this.camera = new THREE.PerspectiveCamera(this.save.settings.fov, 1, 0.05, 70);
     this.scene.add(this.camera);
     this.hemi = new THREE.HemisphereLight('#fff0c0', '#5a4a28', 0.4); this.scene.add(this.hemi);
     this.player = new Player(this.camera, this.bus);
-    this.run = new RunManager(Object.keys(LEVELS));
+    this.run = new RunManager(Object.keys(LEVELS).filter((k) => LEVELS[k].inRun));
     this.ui = new UI(this.save, (s) => this.applySettings(s));
     this.ui.setControlsHint(this.input.touch);
     this.applySettings(this.save.settings);
@@ -82,7 +82,7 @@ export class Game {
   }
   private wireEvents() {
     this.bus.on('sound', (e) => {
-      if (e.kind === 'footstep' || e.kind === 'run') this.audio.footstep(e.loudness);
+      if (e.kind === 'footstep' || e.kind === 'run') this.audio.footstep(this.player.mode, e.loudness);
       else if (e.kind === 'bottle') this.audio.play('bottle', e.pos);
     });
     this.bus.on('door:opened', (e) => { this.audio.play('door', e.pos.clone().setY(1.2)); if (this.level?.enemy) { setTimeout(() => this.level?.enemy && this.audio.play('shriek', this.level.enemy.pos.clone().setY(1.7)), 900); this.ui.toast('The mechanism is LOUD. It heard that.', 3); } });
@@ -93,7 +93,7 @@ export class Game {
   private lock() { const c = this.renderer.domElement as any; try { const p = c.requestPointerLock?.({ unadjustedMovement: true }); p?.catch?.(() => c.requestPointerLock()); } catch { c.requestPointerLock?.(); } }
 
   // ---------- run lifecycle ----------
-  private pbr: LobbyPBR | null = null;
+  private pbr: LobbyPBR | null = null; private pbrHab: LobbyPBR | null = null; exposure = 1.0;
   private async startRun() {
     this.ui.screen('loading');
     try { this.pbr = await loadLobbyPBR(this.renderer); } catch { this.pbr = null; }
@@ -101,16 +101,19 @@ export class Game {
     this.run.reset(performance.now() / 1000);
     this.save.stats.runs++; this.save.save();
     this.inv.clear();
-    this.loadLevel(this.run.nextLevel());
+    const first = this.run.pool.includes('lobby') ? 'lobby' : this.run.nextLevel(); this.run.current = first;
+    this.loadLevel(first);
     if (!this.input.touch) this.lock();
   }
   private loadLevel(id: string) {
     this.mode = 'loading'; this.ui.screen('loading');
     this.unloadLevel();
-    const def = LEVELS[id]; const layout = def.generate((window as unknown as { __seed?: number }).__seed ?? Random.newSeed());
-    const built = buildLobby(layout, this.save.settings.quality, def.id === 'lobby' ? this.pbr : null); this.scene.add(built.group);
+    const def = LEVELS[id]; setWallHeight(def.ceilH ?? 2.75); this.exposure = def.exposure ?? 1.0;
+    const layout = def.generate((window as unknown as { __seed?: number }).__seed ?? Random.newSeed());
+    const theme = def.theme ?? 'lobby'; const built = buildLobby(layout, this.save.settings.quality, theme === 'habitation' ? this.pbrHab : def.id === 'lobby' ? this.pbr : null, theme); this.scene.add(built.group);
     const pool = this.save.settings.quality === 'low' ? 4 : this.save.settings.quality === 'medium' ? 6 : 8;
-    const lights = new LightingManager(this.scene, layout.fixtures, pool);
+    const lights = new LightingManager(this.scene, layout.fixtures, pool, new THREE.Color(def.lamp ?? '#ffd65a'), def.panelScale ?? 1);
+    this.audio.setRoom(def.surface ?? 'carpet'); if (this.run.depth > 0) this.audio.play('arrive');
     const door = new ExitDoor(layout.exit, this.bus); this.scene.add(door.group);
     const items = new ItemSystem(this.scene, layout.items, this.bus);
     const enemy = def.hasCreature ? new Listener(layout, this.bus) : null; if (enemy) this.scene.add(enemy.model.root);
@@ -138,13 +141,22 @@ export class Game {
   private beginTransition() {
     if (this.mode !== 'play') return; // guard against double transition
     this.mode = 'transition'; this.transT = 0; this.input.enabled = false; this.player.frozen = true;
+    setTimeout(() => this.audio.play('warp'), 700);
+    // stream the next level's materials while the door closes (keeps memory low: only the current level's textures are resident)
+    this.nextId = this.run.nextLevel();
+    this.nextReady = LEVELS[this.nextId].theme === 'habitation' && !this.pbrHab
+      ? loadHabitationPBR(this.renderer).then((p) => { this.pbrHab = p; }).catch(() => { this.pbrHab = null; })
+      : Promise.resolve();
   }
+  private nextId: string | null = null; private nextReady: Promise<void> = Promise.resolve();
   private finishTransition() {
     const L = this.level!; const st = this.save.stats; const dt = this.time - this.levelStart;
     st.levelsCleared++; this.run.depth++; st.longestRun = Math.max(st.longestRun, this.run.depth); st.bestStreak = Math.max(st.bestStreak, this.run.depth);
     if (L.def.hasCreature) st.fastestExit = st.fastestExit === null ? dt : Math.min(st.fastestExit, dt);
     st.totalSurvival += dt; this.save.save();
-    this.loadLevel(this.run.nextLevel());
+    const id = this.nextId ?? this.run.nextLevel(); this.nextId = null;
+    this.mode = 'loading';
+    void this.nextReady.then(() => this.loadLevel(id));
   }
   private die(cause: string) {
     if (this.mode !== 'play') return;
@@ -178,8 +190,8 @@ export class Game {
     if (this.mode === 'menu') { this.renderer.setClearColor('#0b0a07'); this.renderer.clear(); return; }
     if (!L) return;
     this.player.fovBase = this.save.settings.fov;
-    if (this.post) { this.renderer.toneMappingExposure = 1.35; this.post.render(this.time, this.danger, this.fade); }
-    else { this.renderer.toneMappingExposure = 1.35 * (1 - this.fade); this.renderer.render(this.scene, this.camera); }
+    if (this.post) { this.renderer.toneMappingExposure = this.exposure; this.post.render(this.time, this.danger, this.fade, this.mode === 'transition' ? Math.min(1, Math.max(0, (this.transT - 0.8) / 2.2)) : 0); }
+    else { this.renderer.toneMappingExposure = this.exposure * (1 - this.fade); this.renderer.render(this.scene, this.camera); }
     this.vig.style.opacity = this.post ? '0' : String(0.55 + this.danger * 0.45); this.dangerEl.style.opacity = String(this.danger * 0.5);
   }
   private dynamicRes() {

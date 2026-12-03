@@ -1,0 +1,22 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 640, height: 360 } });
+const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
+await p.goto('http://localhost:4173/'); await p.waitForTimeout(800);
+await p.evaluate(() => { const g = window.__game; g.dynamicRes = () => {}; g.resScale = 1; window.__seed = 4242; g.startRun(); });
+await p.waitForFunction(() => window.__game.mode === 'play', null, { timeout: 120000 });
+console.log('L1', await p.evaluate(() => window.__game.level.def.id));
+await p.evaluate(() => { const g = window.__game; g.level.door.interact(); g.level.door.set('OPEN'); g.level.door.crossed(); });
+await p.waitForTimeout(500);
+console.log('mode after cross', await p.evaluate(() => window.__game.mode + ' door=' + window.__game.level.door.state));
+await p.waitForTimeout(4000);
+await p.evaluate(() => { window.__game.finishTransition(); });
+await p.waitForFunction(() => window.__game.level && window.__game.level.def.id === 'habitation' && window.__game.mode === 'play', null, { timeout: 90000 });
+console.log('L2', await p.evaluate(() => window.__game.level.def.id + ' depth=' + window.__game.run.depth));
+await p.evaluate(() => { const g = window.__game; const L = g.level.layout; const C = 1.25; let best = 0, by = 0;
+  for (let k = 0; k < 16; k++) { const y = k * Math.PI / 8; let d = 0; for (; d < 40; d += 0.5) { const x = g.player.pos.x - Math.sin(y) * d, z = g.player.pos.z - Math.cos(y) * d; if (L.cells[Math.floor(z / C) * L.w + Math.floor(x / C)] === 0) break; } if (d > best) { best = d; by = y; } }
+  g.player.yaw = by; g.player.pitch = 0.12; g.fade = 0; });
+await p.waitForTimeout(1500);
+await p.screenshot({ path: '/home/user/shots/H.png', timeout: 120000 });
+console.log('errors', errs.slice(0, 5));
+await b.close();

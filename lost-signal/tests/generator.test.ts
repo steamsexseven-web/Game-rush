@@ -48,3 +48,11 @@ describe('Run + save', () => {
     mem['the-lost-signal.save'] = JSON.stringify({ version: 99 }); expect(new SaveManager(st, false).stats.runs).toBe(0);
   });
 });
+
+import { generateLobby as genHab } from '../src/levels/lobby/LobbyGenerator';
+import { validateLayout as valHab } from '../src/world/LevelValidator';
+describe('Habitation generator', () => {
+  it('produces valid layouts for 300 seeds', () => {
+    for (let s = 1; s <= 300; s++) { const l = genHab(s * 31, 'habitation'); expect(valHab(l).ok).toBe(true); }
+  });
+});

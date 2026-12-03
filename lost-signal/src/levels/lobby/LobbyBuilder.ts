@@ -33,19 +33,20 @@ class GeoBuilder {
 
 export interface BuiltLevel { group: THREE.Group; dispose(): void; }
 
-export function buildLobby(l: Layout, quality: 'low' | 'medium' | 'high', pbr: LobbyPBR | null): BuiltLevel {
+export function buildLobby(l: Layout, quality: 'low' | 'medium' | 'high', pbr: LobbyPBR | null, theme: 'lobby' | 'habitation' = 'lobby'): BuiltLevel {
+  const HAB = theme === 'habitation';
   const group = new THREE.Group();
   const r = new Random(l.seed ^ 0x5eed);
   const tex = quality === 'low' ? 256 : 512;
   // Theme A = photo #03 (painted yellow drywall, light carpet, light ceiling). Theme B = photo #02 (damask, dark ceiling, dark carpet).
   const pw = paintedWall(l.seed, tex), wp = wallpaper(l.seed, tex), cp = carpet(l.seed + 1, tex), cd = carpetDark(l.seed + 3, 256), ct = ceilingTile(l.seed + 2, 256), ck = ceilingDark(l.seed + 4, 256);
   const disposables: { dispose(): void }[] = [pw.map, pw.normal, wp.map, wp.normal, cp.map, cp.normal, cd.map, cd.normal, ct.map, ct.normal, ck.map, ck.normal];
-  const themeB = (x: number, y: number) => { const id = l.roomOf[y * l.w + x]; if (id < 0) return false; const rm = l.rooms[id]; return id === l.exitRoom || rm.kind === 'dark' || rm.kind === 'secret'; };
+  const themeB = (x: number, y: number) => { if (HAB) return false; const id = l.roomOf[y * l.w + x]; if (id < 0) return false; const rm = l.rooms[id]; return id === l.exitRoom || rm.kind === 'dark' || rm.kind === 'secret'; };
   const G = () => new GeoBuilder();
-  const floorA = G(), floorB = G(), ceilA = G(), ceilB = G(), wallA = G(), wallB = G(), baseA = G(), baseB = G(), vest = G(), voids = G();
+  const hazard = G(), floorA = G(), floorB = G(), ceilA = G(), ceilB = G(), wallA = G(), wallB = G(), baseA = G(), baseB = G(), vest = G(), voids = G();
   // ceiling texture sheet = 2x2 tiles of 0.6 x 1.2 m -> sheet is 1.2 x 2.4 m
   const S = CELL, WU = 1 / 2.4;
-  BAKE = makeBaker(l);
+  BAKE = makeBaker(l, HAB ? Math.pow(WALL_H / 2.75, 1.6) : 1);
   const walk = (x: number, y: number) => cellAt(l, x, y) !== Cell.Wall;
   for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) {
     const c = cellAt(l, x, y); const x0 = x * S, z0 = y * S, x1 = x0 + S, z1 = z0 + S;
@@ -54,7 +55,7 @@ export function buildLobby(l: Layout, quality: 'low' | 'medium' | 'high', pbr: L
       const fs = B ? 1 / 1.5 : 1 / 2.0;
       (B ? floorB : floorA).quad([x0, 0, z0], [x0, 0, z1], [x1, 0, z1], [x1, 0, z0], [0, 1, 0], [[x0 * fs, z0 * fs], [x0 * fs, z1 * fs], [x1 * fs, z1 * fs], [x1 * fs, z0 * fs]]);
       const ceil = B ? ceilB : ceilA;
-      if (c === Cell.Floor && !B && r.chance(0.01) && !l.fixtures.some((f) => f.x === x && f.y === y)) { // missing ceiling tile: black void above
+      if (c === Cell.Floor && !B && !HAB && r.chance(0.01) && !l.fixtures.some((f) => f.x === x && f.y === y)) { // missing ceiling tile: black void above
         voids.quad([x0, WALL_H + 0.6, z0], [x1, WALL_H + 0.6, z0], [x1, WALL_H + 0.6, z1], [x0, WALL_H + 0.6, z1], [0, -1, 0], [[0, 0], [0, 0], [0, 0], [0, 0]]);
         for (const [ax, az, bx, bz] of [[x0, z0, x1, z0], [x1, z0, x1, z1], [x1, z1, x0, z1], [x0, z1, x0, z0]])
           voids.quad([ax, WALL_H, az], [bx, WALL_H, bz], [bx, WALL_H + 0.6, bz], [ax, WALL_H + 0.6, az], [0, -1, 0], [[0, 0], [0, 0], [0, 0], [0, 0]]);
@@ -74,8 +75,12 @@ export function buildLobby(l: Layout, quality: 'low' | 'medium' | 'high', pbr: L
       if (nc === Cell.Vestibule) { vest.quad([a[0], 0, a[2]], [b2[0], 0, b2[2]], [b2[0], WALL_H, b2[2]], [a[0], WALL_H, a[2]], n, [[0, 0], [1, 0], [1, 1], [0, 1]]); continue; }
       const B = themeB(nx, ny);
       const ua = (n[0] !== 0 ? a[2] : a[0]) * WU, ub = (n[0] !== 0 ? b2[2] : b2[0]) * WU;
-      const rows = [0, 0.35, 1.2, 2.1, WALL_H];
+      const rows = HAB ? [0, 0.35, 1.6, 2.1, 3.6, WALL_H] : [0, 0.35, 1.2, 2.1, WALL_H];
+      // free-standing column (all four sides open): yellow/black hazard band at the bottom (photo #04)
+      const pillar = HAB && walk(x + 1, y) && walk(x - 1, y) && walk(x, y + 1) && walk(x, y - 1);
       for (let k = 0; k < rows.length - 1; k++) { const y0 = rows[k], y1 = rows[k + 1]; const vs = B ? WU : 1 / 2.5, us = B ? 1 : (1 / 2.5) / WU;
+        const hz = pillar && y1 <= 1.6 + 1e-3;
+        if (hz) { hazard.quad([a[0], y0, a[2]], [b2[0], y0, b2[2]], [b2[0], y1, b2[2]], [a[0], y1, a[2]], n, [[ua / WU / CELL, y0 / CELL], [ub / WU / CELL, y0 / CELL], [ub / WU / CELL, y1 / CELL], [ua / WU / CELL, y1 / CELL]]); continue; }
         (B ? wallB : wallA).quad([a[0], y0, a[2]], [b2[0], y0, b2[2]], [b2[0], y1, b2[2]], [a[0], y1, a[2]], n, [[ua * us, y0 * vs], [ub * us, y0 * vs], [ub * us, y1 * vs], [ua * us, y1 * vs]]); }
       // baseboard: 10 cm, proud of the wall, with a top face so it catches light (photo #03: cream vinyl base)
       const o = 0.015, hb = 0.1; const ax = a[0] + n[0] * o, az = a[2] + n[2] * o, bx = b2[0] + n[0] * o, bz = b2[2] + n[2] * o;
@@ -117,8 +122,23 @@ export function buildLobby(l: Layout, quality: 'low' | 'medium' | 'high', pbr: L
     }
   }
   const M = (o: THREE.MeshStandardMaterialParameters) => { const m = new THREE.MeshStandardMaterial(o); disposables.push(m); return m; };
+  if (HAB && pbr) {
+    const habMats: [GeoBuilder, THREE.Material][] = [
+      [wallA, M({ map: pbr.plaster.color, normalMap: pbr.plaster.normal, roughnessMap: pbr.plaster.rough, color: new THREE.Color().setRGB(0.6, 0.6, 0.57), vertexColors: true })],
+      [floorA, M({ map: pbr.carpet.color, normalMap: pbr.carpet.normal, roughnessMap: pbr.carpet.rough, color: new THREE.Color().setRGB(0.75, 0.74, 0.7), metalness: 0.05, vertexColors: true })],
+      [ceilA, M({ map: pbr.ceiling.color, normalMap: pbr.ceiling.normal, roughnessMap: pbr.ceiling.rough, color: new THREE.Color().setRGB(0.45, 0.45, 0.44), vertexColors: true })],
+      [hazard, M({ map: pbr.hazard ?? null, normalMap: pbr.plaster.normal, roughness: 0.7, vertexColors: true })],
+      [baseA, M({ color: '#3d3c38', roughness: 0.8, vertexColors: true })],
+      [vest, M({ color: '#fff4dc', emissive: '#fff0cf', emissiveIntensity: 2.5, roughness: 1 })],
+      [trim, M({ color: '#7d7c76', roughness: 0.5, metalness: 0.4, vertexColors: true, side: THREE.DoubleSide })],
+      [trimU, M({ color: '#7d7c76', emissive: '#2a2a28', emissiveIntensity: 1, roughness: 0.6, side: THREE.DoubleSide })],
+    ];
+    for (const [gb, m] of habMats) { if (!gb.ind.length) continue; const g = gb.build(); disposables.push(g); const mesh = new THREE.Mesh(g, m); mesh.matrixAutoUpdate = false; mesh.updateMatrix(); group.add(mesh); }
+    BAKE = null;
+    return { group, dispose() { disposables.forEach((d) => d.dispose()); } };
+  }
   const mats: [GeoBuilder, THREE.Material][] = [
-    [wallA, pbr ? M({ map: pbr.plaster.color, normalMap: pbr.plaster.normal, roughnessMap: pbr.plaster.rough, color: new THREE.Color().setRGB(2.1, 1.95, 0.06), vertexColors: true })
+    [wallA, pbr ? M({ map: pbr.plaster.color, normalMap: pbr.plaster.normal, roughnessMap: pbr.plaster.rough, color: new THREE.Color().setRGB(1.05, 0.86, 0.16), vertexColors: true })
       : M({ map: pw.map, normalMap: pw.normal, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.82, vertexColors: true })],
     [wallB, M({ map: wp.map, normalMap: wp.normal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.9, vertexColors: true })],
     [floorA, pbr ? M({ map: pbr.carpet.color, normalMap: pbr.carpet.normal, roughnessMap: pbr.carpet.rough, color: new THREE.Color().setRGB(0.37, 0.37, 0.1), vertexColors: true })
@@ -170,7 +190,7 @@ function addProps(l: Layout, group: THREE.Group, r: Random, disp: { dispose(): v
   outlets.forEach((m, i) => inst.setMatrixAt(i, m)); inst.count = outlets.length; group.add(inst);
 }
 
-function makeBaker(l: Layout): Baker {
+function makeBaker(l: Layout, gain = 1): Baker {
   const lamps = l.fixtures.filter((f) => f.state !== 'off').map((f) => [fxw(f), WALL_H - 0.05, fzw(f)]);
   const wall = (x: number, z: number) => cellAt(l, Math.floor(x / CELL), Math.floor(z / CELL)) === Cell.Wall;
   // grid of lamps for fast lookup
@@ -188,7 +208,7 @@ function makeBaker(l: Layout): Baker {
       for (let i = 1; i < steps && !blocked; i++) { const t = i / steps; if (wall(px + lx * t, pz + lz * t)) blocked = true; }
       if (blocked) continue;
       const down = n[1] < -0.5 ? 1 : Math.max(0.25, ly / d); // troffers throw light downward
-      light += ndl * down / (1 + 0.16 * d * d);
+      light += gain * ndl * down / (1 + 0.16 * d * d);
     }
     // corner ambient occlusion
     let ao = 1;
@@ -196,6 +216,6 @@ function makeBaker(l: Layout): Baker {
       let w = 0; for (const [ox, oz] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) if (wall(p[0] + ox, p[2] + oz)) w++;
       ao = 1 - 0.13 * w;
     } else { if (p[1] < 0.01) ao = 0.72; else if (p[1] > WALL_H - 0.01) ao = 0.8; }
-    return Math.min(1.6, ((n[1] < -0.5 ? 0.12 : n[1] > 0.5 ? 0.22 : 0.45) + light * (n[1] < -0.5 ? 1.6 : n[1] > 0.5 ? 1.45 : 1.8))) * ao;
+    return Math.min(1.0, ((n[1] < -0.5 ? 0.2 : n[1] > 0.5 ? 0.3 : 0.42) + light * (n[1] < -0.5 ? 1.0 : 0.9))) * ao;
   };
 }

@@ -17,26 +17,27 @@ export class LightingManager {
   private assignTimer = 0; private time = 0;
   /** zone blackouts triggered by atmospheric events: zone -> seconds remaining */
   blackout = new Map<number, number>();
-  constructor(private scene: THREE.Scene, fixtures: Fixture[], poolSize: number, private warm = new THREE.Color('#ffd65a')) {
+  constructor(private scene: THREE.Scene, fixtures: Fixture[], poolSize: number, private warm = new THREE.Color('#ffd65a'), panelScale = 1) {
+    const sc = new THREE.Vector3(panelScale, 1, panelScale);
     const geo = new THREE.BoxGeometry(0.6, 0.03, 1.2); // 2x4 ft troffer
-    this.panelMat = new THREE.MeshStandardMaterial({ color: '#fffdf2', emissive: '#fff4c0', emissiveIntensity: 5, roughness: 0.4 });
+    this.panelMat = new THREE.MeshStandardMaterial({ color: '#fffdf2', emissive: '#fff1c4', emissiveIntensity: 3, roughness: 0.4 });
     this.offMat = new THREE.MeshStandardMaterial({ color: '#4a463a', roughness: 0.6, metalness: 0.2 });
     const lit = fixtures.filter((f) => f.state !== 'off'), off = fixtures.filter((f) => f.state === 'off');
     this.panels = new THREE.InstancedMesh(geo, this.panelMat, Math.max(1, lit.length));
     this.offPanels = new THREE.InstancedMesh(geo, this.offMat, Math.max(1, off.length));
     const m = new THREE.Matrix4(); const white = new THREE.Color(1, 1, 1);
-    lit.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.021, fzw(f)); this.panels.setMatrixAt(i, m); this.panels.setColorAt(i, white);
+    lit.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).scale(sc).setPosition(fxw(f), WALL_H - 0.021, fzw(f)); this.panels.setMatrixAt(i, m); this.panels.setColorAt(i, white);
       if (f.state === 'flicker') this.flick.push({ f, i, phase: Math.random() * 10, level: 1 }); });
-    off.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.02, fzw(f)); this.offPanels.setMatrixAt(i, m); });
+    off.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).scale(sc).setPosition(fxw(f), WALL_H - 0.02, fzw(f)); this.offPanels.setMatrixAt(i, m); });
     this.panels.count = lit.length; this.offPanels.count = off.length;
     // aluminium troffer frame around each panel (photo #03: lit diffuser inside a pale frame)
     this.frameGeo = new THREE.BoxGeometry(0.68, 0.025, 1.28); this.frameMat = new THREE.MeshStandardMaterial({ color: '#d4cdb6', roughness: 0.5, metalness: 0.3 });
     this.frames = new THREE.InstancedMesh(this.frameGeo, this.frameMat, Math.max(1, fixtures.length));
-    fixtures.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.012, fzw(f)); this.frames.setMatrixAt(i, m); }); this.frames.count = fixtures.length;
+    fixtures.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).scale(sc).setPosition(fxw(f), WALL_H - 0.012, fzw(f)); this.frames.setMatrixAt(i, m); }); this.frames.count = fixtures.length;
     scene.add(this.panels, this.offPanels, this.frames);
     this.litFixtures = lit;
     for (let i = 0; i < poolSize; i++) {
-      const L = new THREE.PointLight(this.warm, 0, 12, 1.0); L.castShadow = false; scene.add(L); this.pool.push(L);
+      const L = new THREE.PointLight(this.warm, 0, Math.max(12, WALL_H * 3.5), 1.0); L.castShadow = false; scene.add(L); this.pool.push(L);
     }
   }
   private litFixtures: Fixture[]; private frames: THREE.InstancedMesh; private frameGeo: THREE.BoxGeometry; private frameMat: THREE.MeshStandardMaterial;

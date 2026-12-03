@@ -20,9 +20,10 @@ const ARCH: Archetype[] = [
 ];
 void ARCH;
 
-export function generateLobby(seed: number): Layout {
+export type PlanStyle = 'lobby' | 'habitation';
+export function generateLobby(seed: number, style: PlanStyle = 'lobby'): Layout {
   for (let attempt = 0; attempt < 60; attempt++) {
-    const l = tryGenerate((seed + attempt * 7919) >>> 0);
+    const l = tryGenerate((seed + attempt * 7919) >>> 0, style);
     l.attempts = attempt + 1;
     if (validateLayout(l).ok) return l;
   }
@@ -34,7 +35,8 @@ export function generateLobby(seed: number): Layout {
  * blocks between corridors subdivided into offices / storage / meeting rooms that share thin partition walls,
  * every room reached through framed doorways, big blocks kept as pillared halls or cubicle floors.
  */
-function tryGenerate(seed: number): Layout {
+function tryGenerate(seed: number, style: PlanStyle = 'lobby'): Layout {
+  const HAB = style === 'habitation';
   const r = new Random(seed);
   const cells = new Uint8Array(W * H);
   const roomOf = new Int16Array(W * H).fill(-1);
@@ -52,7 +54,7 @@ function tryGenerate(seed: number): Layout {
     rooms.push(room);
     for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) set(xx, yy, Cell.Floor, room.id);
     if (kind === 'hall') { // structural columns on a 3-4 cell rhythm
-      const st = w >= 12 ? 4 : 3;
+      const st = HAB ? 4 : w >= 12 ? 4 : 3;
       for (let yy = y + 2; yy < y + h - 2; yy += st) for (let xx = x + 2; xx < x + w - 2; xx += st) set(xx, yy, Cell.Wall);
     } else if (kind === 'partition') { // cubicle field: short wall stubs in rows with aisles
       for (let yy = y + 2; yy < y + h - 2; yy += 3) for (let xx = x + 1; xx < x + w - 1; xx++) if ((xx - x) % 4 !== 0) set(xx, yy, Cell.Wall);
@@ -72,7 +74,7 @@ function tryGenerate(seed: number): Layout {
   const lo = MARGIN + 1, hi = W - MARGIN - 2;
   const lines = (): [number, number][] => { // [start, width]
     const out: [number, number][] = []; let p = lo + r.int(5, 9);
-    while (p + 3 < hi - 4) { const wd = r.chance(0.3) ? 3 : 2; out.push([p, wd]); p += wd + 1 + r.int(5, 11); }
+    while (p + 3 < hi - 4) { const wd = HAB ? (r.chance(0.5) ? 4 : 3) : r.chance(0.3) ? 3 : 2; out.push([p, wd]); p += wd + 1 + (HAB ? r.int(9, 15) : r.int(5, 11)); }
     return out;
   };
   const vx = lines(), hy = lines();
@@ -105,8 +107,8 @@ function tryGenerate(seed: number): Layout {
     for (let t = 0; t < 8 && !ok; t++) { if (bw > bh) { bw--; if (t % 2) bx++; } else { bh--; if (t % 2) by++; } ok = bw >= 3 && bh >= 3 && solid(bx, by, bw, bh); }
     if (!ok) continue;
     const roll = r.next();
-    if (bw >= 9 && bh >= 9 && roll < 0.3) leaves.push([bx, by, bw, bh, ] as [number, number, number, number]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'hall';
-    else if (bw >= 9 && bh >= 7 && roll < 0.45) leaves.push([bx, by, bw, bh]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'partition';
+    if (bw >= (HAB ? 7 : 9) && bh >= (HAB ? 7 : 9) && roll < (HAB ? 0.8 : 0.3)) leaves.push([bx, by, bw, bh, ] as [number, number, number, number]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'hall';
+    else if (!HAB && bw >= 9 && bh >= 7 && roll < 0.45) leaves.push([bx, by, bw, bh]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'partition';
     else split(bx, by, bw, bh, 0);
   }
   for (const lf of leaves) {

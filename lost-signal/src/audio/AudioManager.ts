@@ -31,7 +31,25 @@ export class AudioManager {
     // heartbeat (non-spatial) rises with danger
     this.heart = ctx.createGain(); this.heart.gain.value = 0; this.heart.connect(this.master);
     this.playerBreath = ctx.createGain(); this.playerBreath.gain.value = 0; const pb = this.noise(); const pbf = ctx.createBiquadFilter(); pbf.type = 'bandpass'; pbf.frequency.value = 1100; pbf.Q.value = 0.8; pb.connect(pbf).connect(this.playerBreath).connect(this.master); pb.start();
-    this.amb.gain.setTargetAtTime(1, ctx.currentTime, 2);
+    // room reverb: generated stereo impulse, wet send shared by footsteps and one-shots
+    this.verb = ctx.createConvolver(); this.verbSend = ctx.createGain(); this.verbSend.gain.value = 0.22;
+    this.verbSend.connect(this.verb).connect(this.master);
+    // large-space bed (used by concrete halls): sub drone + low wind
+    this.big = ctx.createGain(); this.big.gain.value = 0; this.big.connect(this.master);
+    const sub = ctx.createOscillator(); sub.frequency.value = 43; const sg = ctx.createGain(); sg.gain.value = 0.16; sub.connect(sg).connect(this.big); sub.start();
+    const wind = this.noise(); const wl = ctx.createBiquadFilter(); wl.type = 'lowpass'; wl.frequency.value = 160; const wg = ctx.createGain(); wg.gain.value = 0.22; wind.connect(wl).connect(wg).connect(this.big); wind.start();
+    this.setRoom(this.surface);
+  }
+  private verb!: ConvolverNode; private verbSend!: GainNode; private big!: GainNode; surface: 'carpet' | 'concrete' = 'carpet'; private foot = 1;
+  /** Surface + room acoustics per level: carpeted office (short, dry) or concrete hall (long, wet). */
+  setRoom(kind: 'carpet' | 'concrete') {
+    this.surface = kind; if (!this.ctx) return; const ctx = this.ctx;
+    const dur = kind === 'concrete' ? 3.2 : 0.7, decay = kind === 'concrete' ? 2.2 : 4.5;
+    const len = Math.floor(ctx.sampleRate * dur); const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); }
+    this.verb.buffer = ir; this.verbSend.gain.setTargetAtTime(kind === 'concrete' ? 0.5 : 0.18, ctx.currentTime, 0.2);
+    const t = ctx.currentTime;
+    this.amb.gain.setTargetAtTime(kind === 'concrete' ? 0.35 : 1, t, 1.5); if (this.big) this.big.gain.setTargetAtTime(kind === 'concrete' ? 1 : 0, t, 1.5);
   }
   private noise(): AudioBufferSourceNode { const s = this.ctx!.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.loopStart = Math.random(); return s; }
   private panner(p?: THREE.Vector3): PannerNode {
@@ -67,12 +85,35 @@ export class AudioManager {
   }
   private env(g: GainNode, a: number, peak: number, dec: number) { const t = this.ctx!.currentTime; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
   private thump(v: number, f: number) { const ctx = this.ctx!; const o = ctx.createOscillator(); o.frequency.value = f; const g = ctx.createGain(); o.connect(g).connect(this.heart.gain.value >= 0 ? this.master : this.master); this.env(g, 0.01, Math.max(0.001, v), 0.18); o.start(); o.stop(ctx.currentTime + 0.3); }
-  footstep(loud: number) {
-    if (!this.ctx) return; const ctx = this.ctx; const s = this.noise(); const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500 + loud * 900;
-    const g = ctx.createGain(); s.connect(f).connect(g).connect(this.master); this.env(g, 0.008, 0.08 + loud * 0.22, 0.11); s.start(); s.stop(ctx.currentTime + 0.2);
+  /**
+   * Layered footstep: heel impact (pitched thump) + surface scuff (filtered noise) + toe roll, alternating feet in stereo,
+   * random variation so no two steps sound the same. Carpet = soft and dull, concrete = sharp click with a long tail.
+   */
+  footstep(mode: 'walk' | 'run' | 'crouch' | 'still', loud: number) {
+    if (!this.ctx) return; const ctx = this.ctx; const t = ctx.currentTime;
+    this.foot = -this.foot; const v = 0.85 + Math.random() * 0.3, run = mode === 'run', soft = mode === 'crouch';
+    const lvl = (soft ? 0.35 : run ? 1.25 : 0.8) * v * (0.6 + loud * 0.4);
+    const pan = ctx.createStereoPanner(); pan.pan.value = this.foot * (0.12 + Math.random() * 0.06);
+    const out = ctx.createGain(); out.gain.value = 1; out.connect(pan); pan.connect(this.master); pan.connect(this.verbSend);
+    const concrete = this.surface === 'concrete';
+    // heel
+    const o = ctx.createOscillator(); o.type = 'sine'; const f0 = (concrete ? 140 : 95) * (0.9 + Math.random() * 0.2);
+    o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f0 * 0.55, t + 0.07);
+    const og = ctx.createGain(); o.connect(og).connect(out); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.32 * lvl, t + 0.004); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+    o.start(t); o.stop(t + 0.15);
+    // scuff
+    const burst = (delay: number, type: BiquadFilterType, f: number, q: number, peak: number, dec: number) => {
+      const s = this.noise(); const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f * (0.88 + Math.random() * 0.24); fl.Q.value = q;
+      const g = ctx.createGain(); s.connect(fl).connect(g).connect(out); const t0 = t + delay;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dec);
+      s.start(t0); s.stop(t0 + dec + 0.05);
+    };
+    if (concrete) { burst(0, 'bandpass', 2600, 2.5, 0.22 * lvl, 0.05); burst(0.002, 'lowpass', 700, 0.7, 0.18 * lvl, 0.09); burst(0.05 + Math.random() * 0.03, 'bandpass', 3800, 3, 0.07 * lvl, 0.05); }
+    else { burst(0, 'bandpass', 900, 0.9, 0.2 * lvl, 0.12); burst(0.055 + Math.random() * 0.03, 'lowpass', 650, 0.7, 0.1 * lvl, 0.1); }
+    if (run) burst(0.01, 'highpass', 3200, 0.5, 0.05 * lvl, 0.14); // clothing rustle
   }
   /** one-shot at a world position */
-  play(kind: 'door' | 'slam' | 'seal' | 'bottle' | 'click' | 'shriek' | 'knock' | 'pickup' | 'drink' | 'death', pos?: THREE.Vector3) {
+  play(kind: 'door' | 'slam' | 'seal' | 'bottle' | 'click' | 'shriek' | 'knock' | 'pickup' | 'drink' | 'death' | 'warp' | 'arrive', pos?: THREE.Vector3) {
     if (!this.ctx) return; const ctx = this.ctx; const t = ctx.currentTime;
     const out: AudioNode = pos ? (() => { const p = this.panner(pos); p.connect(this.master); return p; })() : this.master;
     const g = ctx.createGain(); g.connect(out);
@@ -91,6 +132,12 @@ export class AudioManager {
       case 'knock': nz('lowpass', 300, 1, 0.15, 0.7); setTimeout(() => this.ctx && nz('lowpass', 280, 1, 0.15, 0.6), 280); break;
       case 'pickup': osc('triangle', 600, 900, 0.08); this.env(g, 0.005, 0.08, 0.1); break;
       case 'drink': nz('bandpass', 900, 3, 0.5, 0.15); break;
+      case 'warp': { // the signal tears: sub swell, rising filtered static, detuned tones
+        const o1 = osc('sawtooth', 55, 30, 2.6), o2 = osc('sine', 110, 880, 2.4); o1.detune.value = 12; o2.detune.value = -8;
+        this.env(g, 0.9, 0.35, 1.8);
+        const f = nz('bandpass', 300, 2, 2.6, 0.5); f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(5200, t + 2.4);
+        break; }
+      case 'arrive': nz('lowpass', 180, 1, 1.4, 0.6); osc('sine', 48, 38, 1.2); this.env(g, 0.02, 0.4, 1.2); break;
       case 'death': osc('sawtooth', 200, 2400, 1.2); osc('sawtooth', 190, 60, 1.6); this.env(g, 0.01, 0.6, 1.6); nz('lowpass', 900, 1, 1.4, 0.8); break;
     }
   }

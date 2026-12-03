@@ -1,5 +1,5 @@
 import { Random } from '../../core/Random';
-import { bfs, Cell, type Fixture, type ItemSpawn, type Layout, type Room, type RoomKind } from '../../world/Layout';
+import { bfs, Cell, type Doorway, type Fixture, type ItemSpawn, type Layout, type Room, type RoomKind } from '../../world/Layout';
 import { validateLayout } from '../../world/LevelValidator';
 
 /**
@@ -8,7 +8,7 @@ import { validateLayout } from '../../world/LevelValidator';
  * then loops are cut so the plan is not a tree, then the exit is placed on a valid wall far from spawn.
  * Nothing is placed as random cubes: every space is an archetype with its own proportions and rules.
  */
-const W = 60, H = 60;
+const W = 64, H = 64, MARGIN = 7; // solid margin around the building: room for the exit vestibule and the secret alcove
 interface Archetype { kind: RoomKind; w: [number, number]; h: [number, number]; weight: number; }
 const ARCH: Archetype[] = [
   { kind: 'office', w: [6, 9], h: [6, 9], weight: 5 },
@@ -18,6 +18,7 @@ const ARCH: Archetype[] = [
   { kind: 'closet', w: [3, 4], h: [3, 4], weight: 2 },
   { kind: 'dark', w: [6, 8], h: [5, 8], weight: 1 },
 ];
+void ARCH;
 
 export function generateLobby(seed: number): Layout {
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -28,17 +29,17 @@ export function generateLobby(seed: number): Layout {
   throw new Error('Lobby generator failed to produce a valid layout for seed ' + seed);
 }
 
-function pickArch(r: Random): Archetype {
-  const tot = ARCH.reduce((s, a) => s + a.weight, 0); let v = r.next() * tot;
-  for (const a of ARCH) { v -= a.weight; if (v <= 0) return a; }
-  return ARCH[0];
-}
-
+/**
+ * Office floor plan: a building footprint crossed by long 2-3 cell corridors (the long views of photo #03),
+ * blocks between corridors subdivided into offices / storage / meeting rooms that share thin partition walls,
+ * every room reached through framed doorways, big blocks kept as pillared halls or cubicle floors.
+ */
 function tryGenerate(seed: number): Layout {
   const r = new Random(seed);
   const cells = new Uint8Array(W * H);
   const roomOf = new Int16Array(W * H).fill(-1);
   const rooms: Room[] = [];
+  const doorways: Doorway[] = [];
   const set = (x: number, y: number, v: Cell, room = -1) => { cells[y * W + x] = v; if (room >= 0) roomOf[y * W + x] = room; };
   const get = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : cells[y * W + x]);
   const free = (x: number, y: number, w: number, h: number, m = 1) => {
@@ -50,79 +51,105 @@ function tryGenerate(seed: number): Layout {
     const room: Room = { id: rooms.length, x, y, w, h, kind, dark: kind === 'dark' || kind === 'secret' };
     rooms.push(room);
     for (let yy = y; yy < y + h; yy++) for (let xx = x; xx < x + w; xx++) set(xx, yy, Cell.Floor, room.id);
-    // interior architecture per archetype
-    if (kind === 'hall') { // structural pillars on a 4-cell rhythm (reference: repeated architecture)
-      for (let yy = y + 3; yy < y + h - 2; yy += 4) for (let xx = x + 3; xx < x + w - 2; xx += 4) set(xx, yy, Cell.Wall);
-    } else if (kind === 'partition') { // half-height feeling: wall stubs with gaps, like old office partitions
-      const vertical = r.chance(0.5);
-      const span = vertical ? w : h, len = vertical ? h : w;
-      for (let k = 3; k < span - 2; k += 3) for (let t = 0; t < len - 3; t++) {
-        if (t % 5 === 4) continue; // gaps keep the room traversable
-        const px = vertical ? x + k : x + 1 + t, py = vertical ? y + 1 + t : y + k;
-        set(px, py, Cell.Wall);
-      }
-    } else if (kind === 'atrium') { // square hole of wall in the middle: a walk-around ring room
+    if (kind === 'hall') { // structural columns on a 3-4 cell rhythm
+      const st = w >= 12 ? 4 : 3;
+      for (let yy = y + 2; yy < y + h - 2; yy += st) for (let xx = x + 2; xx < x + w - 2; xx += st) set(xx, yy, Cell.Wall);
+    } else if (kind === 'partition') { // cubicle field: short wall stubs in rows with aisles
+      for (let yy = y + 2; yy < y + h - 2; yy += 3) for (let xx = x + 1; xx < x + w - 1; xx++) if ((xx - x) % 4 !== 0) set(xx, yy, Cell.Wall);
+    } else if (kind === 'atrium') {
       for (let yy = y + 3; yy < y + h - 3; yy++) for (let xx = x + 3; xx < x + w - 3; xx++) set(xx, yy, Cell.Wall);
     }
     return room;
   };
-  const corridor = (x0: number, y0: number, dx: number, dy: number, len: number, width: number) => {
+  const corridor = (cx: number, cy: number, cw: number, ch: number) => {
     const id = rooms.length;
-    const cx = dx !== 0 ? (dx > 0 ? x0 : x0 - len + 1) : x0, cy = dy !== 0 ? (dy > 0 ? y0 : y0 - len + 1) : y0;
-    const cw = dx !== 0 ? len : width, ch = dy !== 0 ? len : width;
     rooms.push({ id, x: cx, y: cy, w: cw, h: ch, kind: 'corridor', dark: false });
     for (let yy = cy; yy < cy + ch; yy++) for (let xx = cx; xx < cx + cw; xx++) set(xx, yy, Cell.Floor, id);
+    return id;
   };
 
-  const sw = r.int(7, 9), sh = r.int(7, 9);
-  carveRoom((W >> 1) - (sw >> 1), (H >> 1) - (sh >> 1), sw, sh, 'office');
-  const target = r.int(16, 22);
-  for (let it = 0; it < 900 && rooms.filter((q) => q.kind !== 'corridor').length < target; it++) {
-    const parents = rooms.filter((q) => q.kind !== 'corridor' && q.kind !== 'closet' && q.kind !== 'secret');
-    const p = r.pick(parents);
-    const side = r.int(0, 3); const dx = [1, -1, 0, 0][side], dy = [0, 0, 1, -1][side];
-    const a = pickArch(r);
-    const nw = r.int(a.w[0], a.w[1]), nh = r.int(a.h[0], a.h[1]);
-    const len = r.chance(0.25) ? 1 : r.int(2, 8);
-    const width = a.kind === 'closet' || r.chance(0.2) ? 1 : r.chance(0.7) ? 2 : 3;
-    // corridor start on the parent wall, avoiding pillars/edges
-    let sx: number, sy: number;
-    if (dx !== 0) { sx = dx > 0 ? p.x + p.w : p.x - 1; sy = r.int(p.y + 1, p.y + p.h - 1 - width); }
-    else { sy = dy > 0 ? p.y + p.h : p.y - 1; sx = r.int(p.x + 1, p.x + p.w - 1 - width); }
-    if (get(sx - dx, sy - dy) !== Cell.Floor) continue;
-    // new room placed past the corridor end, offset sideways randomly
-    const ex = sx + dx * len, ey = sy + dy * len;
-    let rx: number, ry: number;
-    if (dx !== 0) { rx = dx > 0 ? ex : ex - nw + 1; ry = sy - r.int(0, Math.max(0, nh - width)); }
-    else { ry = dy > 0 ? ey : ey - nh + 1; rx = sx - r.int(0, Math.max(0, nw - width)); }
-    const cx = dx !== 0 ? (dx > 0 ? sx : sx - len + 1) : sx, cy = dy !== 0 ? (dy > 0 ? sy : sy - len + 1) : sy;
-    const cw = dx !== 0 ? len : width, ch = dy !== 0 ? len : width;
-    if (!free(rx, ry, nw, nh, 1)) continue;
-    // corridor must only touch the parent at its start (sides stay solid)
-    if (!corridorFree(cells, cx, cy, cw, ch, dx, dy)) continue;
-    corridor(sx, sy, dx, dy, len, width);
-    carveRoom(rx, ry, nw, nh, a.kind);
+  // 1) corridor grid with irregular spacing; inner footprint = [MARGIN+1, W-MARGIN-2]
+  const lo = MARGIN + 1, hi = W - MARGIN - 2;
+  const lines = (): [number, number][] => { // [start, width]
+    const out: [number, number][] = []; let p = lo + r.int(5, 9);
+    while (p + 3 < hi - 4) { const wd = r.chance(0.3) ? 3 : 2; out.push([p, wd]); p += wd + 1 + r.int(5, 11); }
+    return out;
+  };
+  const vx = lines(), hy = lines();
+  const corrIds: number[] = [];
+  // partial corridors: some lines stop short, so the plan is not a perfect grid
+  for (const [x, wd] of vx) { const y0 = r.chance(0.25) ? hy[0][0] : lo, y1 = r.chance(0.25) ? hy[hy.length - 1][0] + hy[hy.length - 1][1] - 1 : hi; corrIds.push(corridor(x, y0, wd, y1 - y0 + 1)); }
+  for (const [y, wd] of hy) { const x0 = r.chance(0.25) ? vx[0][0] : lo, x1 = r.chance(0.25) ? vx[vx.length - 1][0] + vx[vx.length - 1][1] - 1 : hi; corrIds.push(corridor(x0, y, x1 - x0 + 1, wd)); }
+
+  // 2) blocks = maximal wall rectangles between corridors; subdivide with 1-cell partition walls (BSP)
+  const xb = [lo - 1, ...vx.flatMap(([x, w]) => [x, x + w - 1]), hi + 1];
+  const yb = [lo - 1, ...hy.flatMap(([y, w]) => [y, y + w - 1]), hi + 1];
+  const leaves: [number, number, number, number][] = [];
+  const split = (x: number, y: number, w: number, h: number, depth: number) => {
+    const big = w > 9 || h > 9;
+    if (w < 3 || h < 3) return;
+    if (!big && (depth > 0 && (r.chance(0.3) || w * h < 24))) { leaves.push([x, y, w, h]); return; }
+    const vert = w > h ? true : h > w ? false : r.chance(0.5);
+    const len = vert ? w : h; if (len < 7) { leaves.push([x, y, w, h]); return; }
+    const c = r.int(3, len - 4); // partition at offset c; both sides >= 3
+    if (vert) { split(x, y, c, h, depth + 1); split(x + c + 1, y, w - c - 1, h, depth + 1); }
+    else { split(x, y, w, c, depth + 1); split(x, y + c + 1, w, h - c - 1, depth + 1); }
+  };
+  for (let i = 0; i + 1 < xb.length; i += 2) for (let j = 0; j + 1 < yb.length; j += 2) {
+    const x0 = xb[i] + 2, x1 = xb[i + 1] - 2, y0 = yb[j] + 2, y1 = yb[j + 1] - 2; // leave a 1-cell wall to the corridor
+    let bx = x0, by = y0, bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    // corridors that stop short leave floor inside a block: shrink to solid area
+    const solid = (ax: number, ay: number, aw: number, ah: number) => { for (let yy = ay - 1; yy <= ay + ah; yy++) for (let xx = ax - 1; xx <= ax + aw; xx++) if (get(xx, yy) !== Cell.Wall) return false; return true; };
+    if (bw < 3 || bh < 3) continue;
+    let ok = solid(bx, by, bw, bh);
+    for (let t = 0; t < 8 && !ok; t++) { if (bw > bh) { bw--; if (t % 2) bx++; } else { bh--; if (t % 2) by++; } ok = bw >= 3 && bh >= 3 && solid(bx, by, bw, bh); }
+    if (!ok) continue;
+    const roll = r.next();
+    if (bw >= 9 && bh >= 9 && roll < 0.3) leaves.push([bx, by, bw, bh, ] as [number, number, number, number]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'hall';
+    else if (bw >= 9 && bh >= 7 && roll < 0.45) leaves.push([bx, by, bw, bh]), (leaves[leaves.length - 1] as unknown as { k: string }).k = 'partition';
+    else split(bx, by, bw, bh, 0);
+  }
+  for (const lf of leaves) {
+    const [x, y, w, h] = lf; const k = (lf as unknown as { k?: string }).k;
+    const kind: RoomKind = k === 'hall' ? 'hall' : k === 'partition' ? 'partition' : w * h <= 12 ? 'closet' : w >= 8 && h >= 8 && r.chance(0.2) ? 'atrium' : r.chance(0.1) ? 'dark' : 'office';
+    carveRoom(x, y, w, h, kind);
   }
 
-  // Loops: punch doorways through thin walls between different rooms (prevents a pure tree; gives escape routes).
-  const cand: [number, number, boolean][] = [];
-  for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) {
-    if (cells[y * W + x] !== Cell.Wall) continue;
-    const a = roomOf[y * W + x - 1], b = roomOf[y * W + x + 1];
-    if (a >= 0 && b >= 0 && a !== b && get(x - 1, y) === Cell.Floor && get(x + 1, y) === Cell.Floor) cand.push([x, y, true]);
-    const c = roomOf[(y - 1) * W + x], d = roomOf[(y + 1) * W + x];
-    if (c >= 0 && d >= 0 && c !== d && get(x, y - 1) === Cell.Floor && get(x, y + 1) === Cell.Floor) cand.push([x, y, false]);
-  }
-  r.shuffle(cand);
-  const loops = Math.min(cand.length, r.int(4, 8));
-  for (let i = 0; i < loops; i++) {
-    const [x, y, horiz] = cand[i];
-    set(x, y, Cell.Floor);
-    if (r.chance(0.5)) { // two-wide opening if the neighbour also qualifies
-      const nx = horiz ? x : x + 1, ny = horiz ? y + 1 : y;
-      const ok = horiz ? get(nx - 1, ny) === Cell.Floor && get(nx + 1, ny) === Cell.Floor : get(nx, ny - 1) === Cell.Floor && get(nx, ny + 1) === Cell.Floor;
-      if (ok && get(nx, ny) === Cell.Wall) set(nx, ny, Cell.Floor);
+  // 3) doorways: rooms reach corridors (or already-reached neighbours) through framed openings in 1-cell walls
+  const reached = new Uint8Array(rooms.length); for (const c of corrIds) reached[c] = 1;
+  const isReachedFloor = (x: number, y: number) => { const c = get(x, y); if (c !== Cell.Floor) return false; const rid = roomOf[y * W + x]; return rid >= 0 && reached[rid] === 1; };
+  const doorCands = (rm: Room, pred: (x: number, y: number) => boolean) => {
+    const out: [number, number, boolean, number, number][] = [];
+    for (let x = rm.x + 1; x < rm.x + rm.w - 1; x++) {
+      if (get(x, rm.y) === Cell.Floor && get(x, rm.y - 1) === Cell.Wall && pred(x, rm.y - 2) && get(x - 1, rm.y - 1) === Cell.Wall && get(x + 1, rm.y - 1) === Cell.Wall) out.push([x, rm.y - 1, false, x, rm.y - 2]);
+      const yb2 = rm.y + rm.h; if (get(x, yb2 - 1) === Cell.Floor && get(x, yb2) === Cell.Wall && pred(x, yb2 + 1) && get(x - 1, yb2) === Cell.Wall && get(x + 1, yb2) === Cell.Wall) out.push([x, yb2, false, x, yb2 + 1]);
     }
+    for (let y = rm.y + 1; y < rm.y + rm.h - 1; y++) {
+      if (get(rm.x, y) === Cell.Floor && get(rm.x - 1, y) === Cell.Wall && pred(rm.x - 2, y) && get(rm.x - 1, y - 1) === Cell.Wall && get(rm.x - 1, y + 1) === Cell.Wall) out.push([rm.x - 1, y, true, rm.x - 2, y]);
+      const xr = rm.x + rm.w; if (get(xr - 1, y) === Cell.Floor && get(xr, y) === Cell.Wall && pred(xr + 1, y) && get(xr, y - 1) === Cell.Wall && get(xr, y + 1) === Cell.Wall) out.push([xr, y, true, xr + 1, y]);
+    }
+    return out;
+  };
+  const open = (d: [number, number, boolean, number, number], rid: number) => {
+    set(d[0], d[1], Cell.Floor, rid); doorways.push({ x: d[0], y: d[1], vert: d[2] });
+  };
+  for (let pass = 0; pass < 12; pass++) {
+    let changed = false;
+    for (const rm of rooms) {
+      if (reached[rm.id]) continue;
+      const c = doorCands(rm, isReachedFloor); if (!c.length) continue;
+      open(r.pick(c), rm.id); reached[rm.id] = 1; changed = true;
+      // halls and cubicle floors get a second, wider entrance
+      if ((rm.kind === 'hall' || rm.kind === 'partition') && c.length > 3) open(r.pick(c), rm.id);
+    }
+    if (!changed) break;
+  }
+  // loops: extra doorways between neighbouring rooms so the Listener can be avoided
+  const extra = r.int(6, 11);
+  for (let i = 0, t = 0; i < extra && t < 200; t++) {
+    const rm = r.pick(rooms); if (rm.kind === 'corridor') continue;
+    const c = doorCands(rm, (x, y) => get(x, y) === Cell.Floor && roomOf[y * W + x] !== rm.id);
+    if (c.length) { open(r.pick(c), rm.id); i++; }
   }
 
   // Secret: a dark 3x3 alcove reached by a one-cell squeeze from some room wall.
@@ -137,14 +164,16 @@ function tryGenerate(seed: number): Layout {
     const rx = dx > 0 ? sx + len : dx < 0 ? sx - len - 2 : sx - 1, ry = dy > 0 ? sy + len : dy < 0 ? sy - len - 2 : sy - 1;
     const cx = dx < 0 ? sx - len + 1 : sx, cy = dy < 0 ? sy - len + 1 : sy;
     if (!free(rx, ry, 3, 3, 1) || !corridorFree(cells, cx, cy, dx ? len : 1, dy ? len : 1, dx, dy)) continue;
-    corridor(sx, sy, dx, dy, len, 1);
+    corridor(cx, cy, dx ? len : 1, dy ? len : 1);
     const sr = carveRoom(rx, ry, 3, 3, 'secret');
     items.push({ x: sr.x + 1, y: sr.y + 1, type: 'fragment' });
     break;
   }
 
   // spawn: centre of the first room, facing its longest axis
-  const s0 = rooms[0];
+  const offices = rooms.filter((q) => q.kind === 'office' && q.w >= 4 && q.h >= 4);
+  const s0 = offices.length ? r.pick(offices) : rooms.find((q) => q.kind !== 'corridor' && q.kind !== 'secret') ?? rooms[0];
+  const spawnRoom = s0.id;
   const spawn = { x: s0.x + (s0.w >> 1), y: s0.y + (s0.h >> 1), dx: 0, dy: -1 };
   const dist = bfs({ w: W, h: H, cells }, spawn.x, spawn.y);
   let maxD = 0; for (let i = 0; i < dist.length; i++) if (dist[i] > maxD) maxD = dist[i];
@@ -178,19 +207,31 @@ function tryGenerate(seed: number): Layout {
     for (let depth = 1; depth <= 2; depth++) set(exit.x + exit.dx * depth, exit.y + exit.dy * depth, Cell.Vestibule);
   }
 
+  const exitRoom = exits.length ? roomOf[(exit.y - exit.dy) * W + (exit.x - exit.dx)] : -1;
   // Lights: ceiling fixtures on a 3-cell rhythm inside rooms; corridors get a line.
   const fixtures: Fixture[] = [];
+  const used = new Set<number>();
   let zone = 0;
   for (const rm of rooms) {
     zone++;
+    if (rm.id === exitRoom) continue; // photo B: no ceiling fixtures; lit only by the door and one wall lamp
+    const pickState = (): Fixture['state'] => rm.dark ? (r.chance(0.2) ? 'flicker' : 'off') : r.chance(0.07) ? 'flicker' : r.chance(0.04) ? 'off' : 'on';
+    if (rm.kind === 'corridor') { // one line down the middle, long side along the corridor (photo #03)
+      const alongX = rm.w > rm.h, wd = alongX ? rm.h : rm.w, len = alongX ? rm.w : rm.h;
+      const lane = wd === 2 ? 0 : (wd >> 1), off = wd === 2 ? 1.0 : 0.5;
+      for (let t = 1; t < len - 1; t += 3) {
+        const x = alongX ? rm.x + t : rm.x + lane, y = alongX ? rm.y + lane : rm.y + t;
+        const k = y * W + x; if (used.has(k) || used.has(k + 1) || used.has(k - 1) || used.has(k + W) || used.has(k - W)) continue;
+        if (cells[k] !== Cell.Floor) continue; used.add(k);
+        fixtures.push({ x, y, state: pickState(), zone, ox: alongX ? 0.5 : off, oy: alongX ? off : 0.5, rot: alongX });
+      }
+      continue;
+    }
     const step = rm.kind === 'hall' ? 4 : 3;
     const offX = Math.max(1, Math.floor((rm.w % step) / 2) + 1), offY = Math.max(1, Math.floor((rm.h % step) / 2) + 1);
-    for (let y = rm.y + (rm.h <= 2 ? 0 : offY); y < rm.y + rm.h; y += step) for (let x = rm.x + (rm.w <= 2 ? 0 : offX); x < rm.x + rm.w; x += step) {
-      if (cells[y * W + x] !== Cell.Floor) continue;
-      let state: Fixture['state'] = 'on';
-      if (rm.dark) state = r.chance(0.2) ? 'flicker' : 'off';
-      else if (r.chance(0.07)) state = 'flicker'; else if (r.chance(0.05)) state = 'off';
-      fixtures.push({ x, y, state, zone });
+    for (let y = rm.y + (rm.h <= 3 ? rm.h >> 1 : offY); y < rm.y + rm.h; y += step) for (let x = rm.x + (rm.w <= 3 ? rm.w >> 1 : offX); x < rm.x + rm.w; x += step) {
+      const k = y * W + x; if (cells[k] !== Cell.Floor || used.has(k)) continue; used.add(k);
+      fixtures.push({ x, y, state: pickState(), zone });
     }
   }
 
@@ -201,11 +242,11 @@ function tryGenerate(seed: number): Layout {
       if (cells[y * W + x] === Cell.Floor && dist[y * W + x] >= 0) out.push([x, y]);
     return r.shuffle(out);
   };
-  const pool = roomCells((rm) => rm.kind !== 'corridor' && rm.kind !== 'secret' && rm.id !== 0);
+  const pool = roomCells((rm) => rm.kind !== 'corridor' && rm.kind !== 'secret' && rm.id !== spawnRoom);
   const nA = r.int(2, 3), nB = r.int(3, 5);
   for (let i = 0; i < nA + nB && i < pool.length; i++) items.push({ x: pool[i][0], y: pool[i][1], type: i < nA ? 'almond' : 'bottle' });
   // one guaranteed bottle near spawn so the core trick (distract the Listener) can be learned
-  const nearSpawn = roomCells((rm) => rm.id === 0)[0];
+  const nearSpawn = roomCells((rm) => rm.id === spawnRoom)[0];
   if (nearSpawn) items.push({ x: nearSpawn[0], y: nearSpawn[1], type: 'bottle' });
 
   // Enemy: far from spawn, but within reach of the exit so the door event matters
@@ -221,7 +262,7 @@ function tryGenerate(seed: number): Layout {
     return { x: rm.x, y: rm.y };
   }).filter((p) => cells[p.y * W + p.x] === Cell.Floor);
 
-  return { seed, w: W, h: H, cells, rooms, roomOf, fixtures, items, spawn, exit, enemySpawn: enemy, patrol, attempts: 1 };
+  return { seed, w: W, h: H, cells, rooms, roomOf, fixtures, items, spawn, exit, enemySpawn: enemy, patrol, attempts: 1, exitRoom, doorways };
 }
 
 function corridorFree(cells: Uint8Array, x: number, y: number, w: number, h: number, dx: number, dy: number): boolean {

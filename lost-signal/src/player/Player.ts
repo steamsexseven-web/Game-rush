@@ -10,6 +10,7 @@ export interface Collider { solidAt(cx: number, cy: number): boolean; }
 export class Player {
   readonly pos = new THREE.Vector3(); readonly vel = new THREE.Vector3();
   yaw = 0; pitch = 0; stamina = PLAYER.staminaMax; eye = PLAYER.eye;
+  fovBase = 72; private lean = 0; private breathT = 0; private fovKick = 0;
   private bobT = 0; private stepAcc = 0; private exhausted = false;
   /** 0..1 how loud the player currently is (for HUD + perception). */
   noise = 0; mode: 'still' | 'crouch' | 'walk' | 'run' = 'still';
@@ -42,8 +43,15 @@ export class Player {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     this.bobT += dt * sp * (this.mode === 'run' ? 2.3 : 2.6);
     const bobAmp = s.headBob ? Math.min(1, sp / PLAYER.walk) * (this.mode === 'run' ? 0.045 : 0.025) : 0;
-    this.camera.position.set(this.pos.x, this.eye + Math.sin(this.bobT * 2) * bobAmp, this.pos.z);
-    this.camera.rotation.set(this.pitch, this.yaw, s.headBob ? Math.sin(this.bobT) * bobAmp * 0.25 : 0, 'YXZ');
+    // subtle handheld camera: breathing sway (heavier when out of breath), lean into strafes, FOV push when sprinting
+    this.breathT += dt;
+    const breathAmp = s.headBob ? (this.exhausted ? 0.012 : 0.0035) : 0;
+    const breath = Math.sin(this.breathT * (this.exhausted ? 3.2 : 1.4)) * breathAmp, sway = Math.sin(this.breathT * 0.7) * breathAmp * 0.6;
+    this.lean += ((s.headBob ? -mx * 0.014 * Math.min(1, sp / PLAYER.walk) : 0) - this.lean) * Math.min(1, dt * 5);
+    this.camera.position.set(this.pos.x, this.eye + Math.sin(this.bobT * 2) * bobAmp + breath * 2, this.pos.z);
+    this.camera.rotation.set(this.pitch + breath, this.yaw + sway, (s.headBob ? Math.sin(this.bobT) * bobAmp * 0.25 : 0) + this.lean, 'YXZ');
+    const kick = this.mode === 'run' && sp > 3 ? 6 : 0; this.fovKick += (kick - this.fovKick) * Math.min(1, dt * 4);
+    const fov = this.fovBase + this.fovKick; if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     // footsteps: noise events at stride cadence, loudness by gait
     this.noise = this.mode === 'run' ? NOISE.run : this.mode === 'walk' ? NOISE.walk : this.mode === 'crouch' ? NOISE.crouch : 0;
     if (sp > 0.4) {

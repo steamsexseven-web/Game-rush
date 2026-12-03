@@ -10,7 +10,7 @@ export interface LevelDef {
 }
 export const LEVELS: Record<string, LevelDef> = {
   lobby: { id: 'lobby', title: 'THE LOBBY', subtitle: 'LEVEL 01', hasCreature: true,
-    fog: '#3b331b', fogDensity: 0.05, ambientSky: '#fff0c0', ambientGround: '#5a4a28', ambient: 0.42,
+    fog: '#d6c256', fogDensity: 0.03, ambientSky: '#ffd860', ambientGround: '#6a5208', ambient: 0.16,
     generate: generateLobby, intro: 'Find the EXIT. Something here listens.' },
   threshold: { id: 'threshold', title: 'THRESHOLD', subtitle: 'TEST SCENE', hasCreature: false,
     fog: '#1d1a12', fogDensity: 0.07, ambientSky: '#d8d2c0', ambientGround: '#2a2418', ambient: 0.3,

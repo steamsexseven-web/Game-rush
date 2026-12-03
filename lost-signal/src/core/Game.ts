@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { EventBus } from './EventBus';
 import { CELL, NOISE, PLAYER, WALL_H } from './GameConfig';
 import { Random } from './Random';
-import { Cell, cellAt, type Layout } from '../world/Layout';
+import { Cell, cellAt, fxw, fzw, type Layout } from '../world/Layout';
 import { ExitDoor } from '../world/DoorSystem';
 import { ItemSystem } from '../world/Items';
 import { buildLobby, type BuiltLevel } from '../levels/lobby/LobbyBuilder';
@@ -17,6 +17,7 @@ import { Inventory, ITEM_INFO } from '../inventory/Inventory';
 import { SaveManager, type Settings } from '../systems/SaveManager';
 import { RunManager } from '../systems/RunManager';
 import { UI } from '../ui/UI';
+import { loadLobbyPBR, type LobbyPBR } from '../visuals/PBR';
 
 type Mode = 'menu' | 'loading' | 'play' | 'paused' | 'transition' | 'dying' | 'dead';
 interface ActiveLevel { def: LevelDef; layout: Layout; built: BuiltLevel; lights: LightingManager; door: ExitDoor; items: ItemSystem; enemy: Listener | null; t: number; }
@@ -35,12 +36,13 @@ export class Game {
   post: PostProcessing | null = null; level: ActiveLevel | null = null;
   mode: Mode = 'menu'; private clock = new THREE.Clock(); private time = 0; private fade = 0; private danger = 0;
   private hemi: THREE.HemisphereLight; private transT = 0; private deathT = 0; private eventT = 20; private rng = new Random(Random.newSeed());
+  private vig = document.getElementById('vig')!; private dangerEl = document.getElementById('danger')!;
   private fpsAcc = 0; private fpsN = 0; private fps = 60; private resScale = 1; private lowFpsT = 0; private levelStart = 0;
   constructor(canvas: HTMLCanvasElement) {
     this.input = new PlayerInput(canvas, document.getElementById('ui')!);
     this.save = new SaveManager(typeof localStorage !== 'undefined' ? localStorage : null, this.input.touch);
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.input.touch, powerPreference: 'high-performance' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = 1.35;
     this.camera = new THREE.PerspectiveCamera(this.save.settings.fov, 1, 0.05, 70);
     this.scene.add(this.camera);
     this.hemi = new THREE.HemisphereLight('#fff0c0', '#5a4a28', 0.4); this.scene.add(this.hemi);
@@ -56,13 +58,14 @@ export class Game {
   }
   private applySettings(s: Settings) {
     this.camera.fov = s.fov; this.camera.updateProjectionMatrix(); this.audio.setVolume(s.volume);
-    const usePost = s.quality !== 'low';
-    if (usePost && !this.post) this.post = new PostProcessing(this.renderer, this.scene, this.camera); else if (!usePost) this.post = null;
+    // Lens/camera post chain: MSAA target, bloom on troffers, sharpening, fringe, grain (see PostProcessing.ts)
+    this.post?.dispose();
+    this.post = s.postFx === false ? null : new PostProcessing(this.renderer, this.scene, this.camera, s.quality);
     this.resize();
   }
   private resize() {
     const q = this.save.settings.quality; const dpr = devicePixelRatio || 1;
-    const base = q === 'low' ? Math.min(dpr, 1) * 0.8 : q === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 2);
+    const base = q === 'low' ? Math.min(dpr, 1.5) : q === 'medium' ? Math.min(dpr, 1.75) : Math.min(dpr, 2);
     this.renderer.setPixelRatio(base * this.resScale); this.renderer.setSize(innerWidth, innerHeight, false);
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
     this.post?.setSize(innerWidth, innerHeight);
@@ -90,7 +93,10 @@ export class Game {
   private lock() { const c = this.renderer.domElement as any; try { const p = c.requestPointerLock?.({ unadjustedMovement: true }); p?.catch?.(() => c.requestPointerLock()); } catch { c.requestPointerLock?.(); } }
 
   // ---------- run lifecycle ----------
-  private startRun() {
+  private pbr: LobbyPBR | null = null;
+  private async startRun() {
+    this.ui.screen('loading');
+    try { this.pbr = await loadLobbyPBR(this.renderer); } catch { this.pbr = null; }
     this.audio.init(); this.audio.setVolume(this.save.settings.volume);
     this.run.reset(performance.now() / 1000);
     this.save.stats.runs++; this.save.save();
@@ -101,8 +107,8 @@ export class Game {
   private loadLevel(id: string) {
     this.mode = 'loading'; this.ui.screen('loading');
     this.unloadLevel();
-    const def = LEVELS[id]; const layout = def.generate(Random.newSeed());
-    const built = buildLobby(layout, this.save.settings.quality); this.scene.add(built.group);
+    const def = LEVELS[id]; const layout = def.generate((window as unknown as { __seed?: number }).__seed ?? Random.newSeed());
+    const built = buildLobby(layout, this.save.settings.quality, def.id === 'lobby' ? this.pbr : null); this.scene.add(built.group);
     const pool = this.save.settings.quality === 'low' ? 4 : this.save.settings.quality === 'medium' ? 6 : 8;
     const lights = new LightingManager(this.scene, layout.fixtures, pool);
     const door = new ExitDoor(layout.exit, this.bus); this.scene.add(door.group);
@@ -171,12 +177,14 @@ export class Game {
     this.fade = this.mode === 'dying' ? Math.min(1, this.deathT / 2.2) : this.mode === 'transition' ? Math.max(0, (this.transT - 2.2) / 0.8) : Math.max(0, this.fade - dt * 1.2);
     if (this.mode === 'menu') { this.renderer.setClearColor('#0b0a07'); this.renderer.clear(); return; }
     if (!L) return;
-    if (this.post) this.post.render(this.time, this.danger, this.fade);
-    else { this.renderer.toneMappingExposure = 1.05 * (1 - this.fade); this.renderer.render(this.scene, this.camera); }
+    this.player.fovBase = this.save.settings.fov;
+    if (this.post) { this.renderer.toneMappingExposure = 1.35; this.post.render(this.time, this.danger, this.fade); }
+    else { this.renderer.toneMappingExposure = 1.35 * (1 - this.fade); this.renderer.render(this.scene, this.camera); }
+    this.vig.style.opacity = this.post ? '0' : String(0.55 + this.danger * 0.45); this.dangerEl.style.opacity = String(this.danger * 0.5);
   }
   private dynamicRes() {
     if (this.mode !== 'play') return;
-    if (this.fps < 38) { this.lowFpsT += 0.5; if (this.lowFpsT >= 2 && this.resScale > 0.55) { this.resScale -= 0.1; this.lowFpsT = 0; this.resize(); } }
+    if (this.fps < 38) { this.lowFpsT += 0.5; if (this.lowFpsT >= 2 && this.resScale > 0.75) { this.resScale -= 0.1; this.lowFpsT = 0; this.resize(); } }
     else { this.lowFpsT = 0; if (this.fps > 57 && this.resScale < 1) { this.resScale = Math.min(1, this.resScale + 0.05); this.resize(); } }
   }
   private updateLevel(dt: number, L: ActiveLevel) {
@@ -188,7 +196,7 @@ export class Game {
     L.door.update(dt, this.time);
     L.items.update(dt, col, WALL_H);
     // light around player: drives creature sight + fluorescent buzz level
-    let prox = 0; for (const f of L.layout.fixtures) { if (f.state === 'off') continue; const d = Math.hypot((f.x + 0.5) * CELL - this.player.pos.x, (f.y + 0.5) * CELL - this.player.pos.z); if (d < 4) prox = Math.max(prox, (1 - d / 4) * L.lights.level(f)); }
+    let prox = 0; for (const f of L.layout.fixtures) { if (f.state === 'off') continue; const d = Math.hypot(fxw(f) - this.player.pos.x, fzw(f) - this.player.pos.z); if (d < 4) prox = Math.max(prox, (1 - d / 4) * L.lights.level(f)); }
     if (this.mode === 'play') this.interact(L);
     // threshold: player fully past the door plane into the lit vestibule
     const pc = cellAt(L.layout, Math.floor(this.player.pos.x / CELL), Math.floor(this.player.pos.z / CELL));
@@ -266,7 +274,7 @@ export class Game {
       if (pos.distanceTo(this.player.pos) > 8) { this.audio.play('knock', pos); this.bus.emit('sound', { pos, loudness: 0.5, kind: 'ambient', fromPlayer: false }); }
     } else {
       const zones = [...new Set(L.layout.fixtures.map((f) => f.zone))];
-      const near = L.layout.fixtures.filter((f) => Math.hypot((f.x + 0.5) * CELL - this.player.pos.x, (f.y + 0.5) * CELL - this.player.pos.z) < 14).map((f) => f.zone);
+      const near = L.layout.fixtures.filter((f) => Math.hypot(fxw(f) - this.player.pos.x, fzw(f) - this.player.pos.z) < 14).map((f) => f.zone);
       const z = near.length ? this.rng.pick(near) : this.rng.pick(zones);
       L.lights.blackout.set(z, 6 + this.rng.next() * 8);
     }

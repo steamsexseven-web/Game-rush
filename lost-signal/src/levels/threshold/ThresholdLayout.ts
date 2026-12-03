@@ -14,5 +14,5 @@ export function thresholdLayout(seed: number): Layout {
   const fixtures = [] as Layout['fixtures'];
   for (let y = 5; y < 30; y += 3) fixtures.push({ x: 6, y, state: y === 20 ? 'flicker' : 'on', zone: 1 });
   return { seed, w, h, cells, roomOf, rooms: [{ id: 0, x: 5, y: 4, w: 3, h: 26, kind: 'corridor', dark: false }], fixtures,
-    items: [], spawn: { x: 6, y: 28, dx: 0, dy: -1 }, exit, enemySpawn: { x: 6, y: 28 }, patrol: [], attempts: 1 };
+    items: [], spawn: { x: 6, y: 28, dx: 0, dy: -1 }, exit, enemySpawn: { x: 6, y: 28 }, patrol: [], attempts: 1, exitRoom: -1, doorways: [] };
 }

@@ -33,50 +33,80 @@ function noise(g: CanvasRenderingContext2D, size: number, r: Random, n: number, 
   g.globalAlpha = 1;
 }
 
-/** Mustard damask wallpaper (refs #2, #3): repeating diamond/medallion motif, low contrast, water stains, scuffs. */
+
+/** Photo A: flat painted drywall, saturated yellow, slightly uneven roller texture, a few scuffs and pin marks. */
+export function paintedWall(seed = 1, size = 512) {
+  return make(size, seed, (g, h, s, r) => {
+    g.fillStyle = '#e2ca3c'; g.fillRect(0, 0, s, s);
+    // roller texture: soft vertical bands
+    for (let x = 0; x < s; x += 4) { g.fillStyle = `rgba(${r.chance(0.5) ? '255,245,170' : '150,130,30'},${r.range(0.01, 0.04)})`; g.fillRect(x, 0, 4, s); }
+    noise(g, s, r, 9000, 0.05, ['#b8a33a', '#efe08a'], 0.6, 2.2);
+    // grime gradient towards the floor (texture v=0 is floor level after UV mapping, canvas y flipped)
+    const grd = g.createLinearGradient(0, s * 0.75, 0, s); grd.addColorStop(0, 'rgba(110,95,30,0)'); grd.addColorStop(1, 'rgba(110,95,30,0.16)');
+    g.fillStyle = grd; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(60,50,20,0.55)'; g.fillRect(r.next() * s, r.range(0.2, 0.5) * s, 1.5, r.range(4, 22)); }
+    for (let i = 0; i < 6; i++) { g.fillStyle = 'rgba(90,80,30,0.12)'; g.beginPath(); g.ellipse(r.next() * s, r.range(0.6, 0.95) * s, r.range(8, 30), r.range(2, 6), 0, 0, 7); g.fill(); }
+    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.04;
+  }, 1.2);
+}
+/** Photo B: ochre/orange damask wallpaper with lighter ogee ornament. */
 export function wallpaper(seed = 1, size = 512) {
   return make(size, seed, (g, h, s, r) => {
-    g.fillStyle = '#b8984a'; g.fillRect(0, 0, s, s);
-    const cell = s / 8;
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-      const cx = x * cell + (y % 2 ? cell / 2 : 0), cy = y * cell + cell / 2;
-      g.strokeStyle = 'rgba(122,92,35,0.45)'; g.lineWidth = 3;
-      g.beginPath(); g.moveTo(cx, cy - cell * 0.42); g.lineTo(cx + cell * 0.3, cy); g.lineTo(cx, cy + cell * 0.42); g.lineTo(cx - cell * 0.3, cy); g.closePath(); g.stroke();
-      g.fillStyle = 'rgba(214,183,100,0.35)'; g.beginPath(); g.ellipse(cx, cy, cell * 0.12, cell * 0.2, 0, 0, 7); g.fill();
-      g.strokeStyle = 'rgba(122,92,35,0.3)'; g.lineWidth = 2; g.beginPath(); g.ellipse(cx, cy, cell * 0.17, cell * 0.27, 0, 0, 7); g.stroke();
+    g.fillStyle = '#b07a33'; g.fillRect(0, 0, s, s);
+    const cw = s / 10, ch = s / 8;
+    for (let y = 0; y <= 8; y++) for (let x = 0; x <= 10; x++) {
+      const cx = x * cw + (y % 2 ? cw / 2 : 0), cy = y * ch;
+      g.strokeStyle = 'rgba(214,170,85,0.85)'; g.lineWidth = 2.5;
+      g.beginPath(); g.moveTo(cx, cy - ch * 0.48); g.bezierCurveTo(cx + cw * 0.45, cy - ch * 0.25, cx + cw * 0.45, cy + ch * 0.25, cx, cy + ch * 0.48);
+      g.bezierCurveTo(cx - cw * 0.45, cy + ch * 0.25, cx - cw * 0.45, cy - ch * 0.25, cx, cy - ch * 0.48); g.stroke();
+      g.fillStyle = 'rgba(205,150,70,0.6)'; g.beginPath(); g.ellipse(cx, cy, cw * 0.12, ch * 0.18, 0, 0, 7); g.fill();
+      g.fillStyle = 'rgba(120,75,25,0.5)'; g.beginPath(); g.ellipse(cx, cy, cw * 0.05, ch * 0.08, 0, 0, 7); g.fill();
     }
-    noise(g, s, r, 4000, 0.08, ['#6b5524', '#e0c27a', '#8a6d30'], 0.5, 2);
-    // vertical drip stains
-    for (let i = 0; i < 5; i++) { const x = r.next() * s, top = r.next() * s * 0.4; const grd = g.createLinearGradient(0, top, 0, top + s * 0.6);
-      grd.addColorStop(0, 'rgba(90,70,25,0)'); grd.addColorStop(0.3, 'rgba(90,70,25,0.18)'); grd.addColorStop(1, 'rgba(90,70,25,0)');
-      g.fillStyle = grd; g.fillRect(x, top, r.range(6, 22), s * 0.6); }
-    // seams between wallpaper strips
-    g.fillStyle = 'rgba(70,55,20,0.25)'; for (let x = 0; x < s; x += s / 2) g.fillRect(x, 0, 2, s);
-    for (let i = 0; i < h.length; i++) h[i] = 0.02 * Math.sin(i * 0.37) + 0.02 * r.next();
-    for (let x = 0; x < s; x += s / 2) for (let y = 0; y < s; y++) h[y * s + x] = -0.4;
-  }, 2.5);
+    noise(g, s, r, 5000, 0.07, ['#7a5222', '#d6a860'], 0.5, 1.6);
+    g.fillStyle = 'rgba(80,50,15,0.2)'; for (let x = 0; x < s; x += s / 2) g.fillRect(x, 0, 2, s);
+    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.03;
+    for (let x = 0; x < s; x += s / 2) for (let y = 0; y < s; y++) h[y * s + x] = -0.3;
+  }, 2);
 }
-/** Damp, mottled office carpet (refs #2, #3): olive-beige, speckled, darker damp patches. */
+/** Photo A carpet: light beige-yellow commercial loop pile with scattered pale flecks. */
 export function carpet(seed = 2, size = 512) {
   return make(size, seed, (g, h, s, r) => {
-    g.fillStyle = '#8a7a4a'; g.fillRect(0, 0, s, s);
-    noise(g, s, r, 26000, 0.35, ['#6e6038', '#a3915c', '#5c5130', '#b5a46b'], 0.4, 1.3);
-    for (let i = 0; i < 7; i++) { const grd = g.createRadialGradient(0, 0, 0, 0, 0, r.range(40, 120)); grd.addColorStop(0, 'rgba(60,52,28,0.35)'); grd.addColorStop(1, 'rgba(60,52,28,0)');
-      g.save(); g.translate(r.next() * s, r.next() * s); g.scale(1, r.range(0.5, 1.2)); g.fillStyle = grd; g.fillRect(-130, -130, 260, 260); g.restore(); }
-    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.5;
-  }, 1.6);
+    g.fillStyle = '#cbbf86'; g.fillRect(0, 0, s, s);
+    noise(g, s, r, 30000, 0.25, ['#a99e68', '#cfc590', '#9a8f5c'], 0.4, 1.0);
+    // pale flecks on a loose grid (the white dots in photo A)
+    for (let y = 0; y < s; y += 12) for (let x = 0; x < s; x += 12) {
+      if (!r.chance(0.55)) continue; g.fillStyle = `rgba(245,240,215,${r.range(0.45, 0.85)})`;
+      g.beginPath(); g.ellipse(x + r.range(-4, 4), y + r.range(-4, 4), r.range(1, 2), r.range(0.6, 1.2), r.next() * 3, 0, 7); g.fill();
+    }
+    for (let i = 0; i < 4; i++) { const grd = g.createRadialGradient(0, 0, 0, 0, 0, r.range(60, 140)); grd.addColorStop(0, 'rgba(110,100,55,0.12)'); grd.addColorStop(1, 'rgba(110,100,55,0)');
+      g.save(); g.translate(r.next() * s, r.next() * s); g.fillStyle = grd; g.fillRect(-150, -150, 300, 300); g.restore(); }
+    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.35;
+  }, 1.1);
 }
-/** Drop-ceiling tiles (ref #3): off-white mineral fibre, pitted, 2x2 per texture with aluminium grid. */
-export function ceilingTile(seed = 3, size = 256) {
+/** Photo B carpet: dark worn grey-brown. */
+export function carpetDark(seed = 5, size = 256) {
   return make(size, seed, (g, h, s, r) => {
-    g.fillStyle = '#cbbf95'; g.fillRect(0, 0, s, s);
-    noise(g, s, r, 5000, 0.25, ['#9e9470', '#e0d6ae', '#7d7556'], 0.4, 1.1);
-    for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(120,95,40,0.22)'; g.beginPath(); g.ellipse(r.next() * s, r.next() * s, r.range(10, 40), r.range(8, 30), r.next() * 3, 0, 7); g.fill(); }
-    g.fillStyle = '#8e8668'; g.fillRect(0, 0, s, 3); g.fillRect(0, 0, 3, s); g.fillRect(0, s / 2, s, 3); g.fillRect(s / 2, 0, 3, s);
-    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.25;
-    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) if (x % (s / 2) < 3 || y % (s / 2) < 3) h[y * s + x] = -1;
-  }, 3);
+    g.fillStyle = '#4a4436'; g.fillRect(0, 0, s, s);
+    noise(g, s, r, 12000, 0.3, ['#3a352a', '#5a5342'], 0.4, 1.0);
+    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.35;
+  }, 1.1);
 }
+/** Ceiling tile sheet: 2x2 tiles of 0.6 x 1.2 m (US 2x4 lay-in) with a thin T-bar grid. */
+function ceiling(seed: number, size: number, base: string, grid: string, specks: string[]) {
+  return make(size, seed, (g, h, s, r) => {
+    g.fillStyle = base; g.fillRect(0, 0, s, s);
+    noise(g, s, r, 7000, 0.3, specks, 0.3, 0.9);
+    // fissured mineral fibre: short dark worm marks
+    for (let i = 0; i < 400; i++) { g.fillStyle = 'rgba(0,0,0,0.07)'; g.fillRect(r.next() * s, r.next() * s, r.range(1, 3), 1); }
+    for (let i = 0; i < 2; i++) if (r.chance(0.5)) { g.fillStyle = 'rgba(140,110,50,0.18)'; g.beginPath(); g.ellipse(r.next() * s, r.next() * s, r.range(10, 30), r.range(8, 22), r.next() * 3, 0, 7); g.fill(); }
+    g.fillStyle = grid; const t = 3;
+    g.fillRect(0, 0, s, t); g.fillRect(0, s / 2, s, t); g.fillRect(0, 0, t, s);
+    for (let i = 0; i < h.length; i++) h[i] = r.next() * 0.2;
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) if (x < t || y < t || Math.abs(y - s / 2) < t) h[y * s + x] = 0.6;
+  }, 2.5);
+}
+export function ceilingTile(seed = 3, size = 256) { return ceiling(seed, size, '#e6ddbb', '#b0a684', ['#b8af90', '#ece6cc']); }
+export function ceilingDark(seed = 6, size = 256) { return ceiling(seed, size, '#3b352e', '#1c1915', ['#2c2722', '#4a443b']); }
 /** Grey painted metal for the exit door. */
 export function doorMetal(seed = 4, size = 256) {
   return make(size, seed, (g, h, s, r) => {

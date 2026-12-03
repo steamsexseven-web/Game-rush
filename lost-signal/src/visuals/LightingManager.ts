@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { Fixture } from '../world/Layout';
-import { CELL, WALL_H } from '../core/GameConfig';
+import { fxw, fzw, type Fixture } from '../world/Layout';
+import { WALL_H } from '../core/GameConfig';
 
 /**
  * Hundreds of ceiling fixtures, a small pool of real PointLights.
@@ -17,25 +17,29 @@ export class LightingManager {
   private assignTimer = 0; private time = 0;
   /** zone blackouts triggered by atmospheric events: zone -> seconds remaining */
   blackout = new Map<number, number>();
-  constructor(private scene: THREE.Scene, fixtures: Fixture[], poolSize: number, private warm = new THREE.Color('#fff2c4')) {
-    const geo = new THREE.BoxGeometry(CELL * 0.95, 0.04, CELL * 0.48);
-    this.panelMat = new THREE.MeshStandardMaterial({ color: '#fffbe8', emissive: '#fff3c8', emissiveIntensity: 2.2, roughness: 0.4 });
+  constructor(private scene: THREE.Scene, fixtures: Fixture[], poolSize: number, private warm = new THREE.Color('#ffd65a')) {
+    const geo = new THREE.BoxGeometry(0.6, 0.03, 1.2); // 2x4 ft troffer
+    this.panelMat = new THREE.MeshStandardMaterial({ color: '#fffdf2', emissive: '#fff4c0', emissiveIntensity: 5, roughness: 0.4 });
     this.offMat = new THREE.MeshStandardMaterial({ color: '#4a463a', roughness: 0.6, metalness: 0.2 });
     const lit = fixtures.filter((f) => f.state !== 'off'), off = fixtures.filter((f) => f.state === 'off');
     this.panels = new THREE.InstancedMesh(geo, this.panelMat, Math.max(1, lit.length));
     this.offPanels = new THREE.InstancedMesh(geo, this.offMat, Math.max(1, off.length));
     const m = new THREE.Matrix4(); const white = new THREE.Color(1, 1, 1);
-    lit.forEach((f, i) => { m.makeTranslation((f.x + 0.5) * CELL, WALL_H - 0.02, (f.y + 0.5) * CELL); this.panels.setMatrixAt(i, m); this.panels.setColorAt(i, white);
+    lit.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.021, fzw(f)); this.panels.setMatrixAt(i, m); this.panels.setColorAt(i, white);
       if (f.state === 'flicker') this.flick.push({ f, i, phase: Math.random() * 10, level: 1 }); });
-    off.forEach((f, i) => { m.makeTranslation((f.x + 0.5) * CELL, WALL_H - 0.02, (f.y + 0.5) * CELL); this.offPanels.setMatrixAt(i, m); });
+    off.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.02, fzw(f)); this.offPanels.setMatrixAt(i, m); });
     this.panels.count = lit.length; this.offPanels.count = off.length;
-    scene.add(this.panels, this.offPanels);
+    // aluminium troffer frame around each panel (photo #03: lit diffuser inside a pale frame)
+    this.frameGeo = new THREE.BoxGeometry(0.68, 0.025, 1.28); this.frameMat = new THREE.MeshStandardMaterial({ color: '#d4cdb6', roughness: 0.5, metalness: 0.3 });
+    this.frames = new THREE.InstancedMesh(this.frameGeo, this.frameMat, Math.max(1, fixtures.length));
+    fixtures.forEach((f, i) => { m.makeRotationY(f.rot ? Math.PI / 2 : 0).setPosition(fxw(f), WALL_H - 0.012, fzw(f)); this.frames.setMatrixAt(i, m); }); this.frames.count = fixtures.length;
+    scene.add(this.panels, this.offPanels, this.frames);
     this.litFixtures = lit;
     for (let i = 0; i < poolSize; i++) {
-      const L = new THREE.PointLight(this.warm, 0, CELL * 7.5, 1.6); L.castShadow = false; scene.add(L); this.pool.push(L);
+      const L = new THREE.PointLight(this.warm, 0, 12, 1.0); L.castShadow = false; scene.add(L); this.pool.push(L);
     }
   }
-  private litFixtures: Fixture[];
+  private litFixtures: Fixture[]; private frames: THREE.InstancedMesh; private frameGeo: THREE.BoxGeometry; private frameMat: THREE.MeshStandardMaterial;
   /** Brightness 0..1 of a fixture this frame (flicker + blackout events). */
   level(f: Fixture): number {
     if (this.blackout.has(f.zone)) return 0;
@@ -60,19 +64,19 @@ export class LightingManager {
     this.assignTimer -= dt;
     if (this.assignTimer <= 0) {
       this.assignTimer = 0.2;
-      const sorted = this.litFixtures.map((f) => ({ f, d: ((f.x + 0.5) * CELL - px) ** 2 + ((f.y + 0.5) * CELL - pz) ** 2 }))
+      const sorted = this.litFixtures.map((f) => ({ f, d: (fxw(f) - px) ** 2 + (fzw(f) - pz) ** 2 }))
         .sort((a, b) => a.d - b.d).slice(0, this.pool.length);
       this.assigned = sorted.map((s) => s.f);
     }
     this.pool.forEach((L, i) => {
       const f = this.assigned[i];
       if (!f) { L.intensity = 0; return; }
-      L.position.set((f.x + 0.5) * CELL, WALL_H - 0.35, (f.y + 0.5) * CELL);
+      L.position.set(fxw(f), WALL_H - 0.25, fzw(f));
       // smooth fade avoids popping when the pool re-assigns
-      const target = 3.2 * this.level(f);
+      const target = this.intensity * this.level(f);
       L.intensity += (target - L.intensity) * Math.min(1, dt * 12);
     });
   }
-  private assigned: Fixture[] = []; private wasBlackout = false;
-  dispose() { this.scene.remove(this.panels, this.offPanels, ...this.pool); this.panels.geometry.dispose(); this.panelMat.dispose(); this.offMat.dispose(); this.pool.forEach((l) => l.dispose()); }
+  intensity = 6; private assigned: Fixture[] = []; private wasBlackout = false;
+  dispose() { this.scene.remove(this.panels, this.offPanels, this.frames, ...this.pool); this.frameGeo.dispose(); this.frameMat.dispose(); this.panels.geometry.dispose(); this.panelMat.dispose(); this.offMat.dispose(); this.pool.forEach((l) => l.dispose()); }
 }

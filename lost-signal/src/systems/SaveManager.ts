@@ -4,7 +4,7 @@ export interface Stats {
   totalSurvival: number; secretsFound: string[]; uniqueLevels: string[]; fastestExit: number | null;
 }
 export interface Settings {
-  sensitivity: number; invertY: boolean; fov: number; headBob: boolean; volume: number;
+  sensitivity: number; invertY: boolean; fov: number; headBob: boolean; volume: number; postFx?: boolean;
   quality: 'low' | 'medium' | 'high'; showFps: boolean;
 }
 interface SaveV1 { version: 1; stats: Stats; settings: Settings; }

@@ -1,0 +1,37 @@
+
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 960, height: 540 } });
+const errs = [];
+p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
+p.on('console', m => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+await p.goto('http://localhost:4173/');
+await p.waitForTimeout(1000);
+await p.screenshot({ path: '/home/user/shots/menu.png' });
+await p.click('#play');
+await p.waitForTimeout(3500);
+await p.screenshot({ path: '/home/user/shots/start.png' });
+console.log(JSON.stringify(await p.evaluate(() => { const g = window.__game; const L = g.level; return { mode: g.mode, fps: g.fps, enemy: L?.enemy?.state, door: L?.door.state, exit: L?.layout.exit, items: L?.layout.items.length, fixtures: L?.layout.fixtures.length }; })));
+await p.evaluate(() => { const g = window.__game; const L = g.level; const e = L.layout.exit; const C = 1.25;
+  g.player.pos.set((e.x + 0.5 - e.dx * 1.6) * C, 0, (e.y + 0.5 - e.dy * 1.6) * C); g.player.yaw = Math.atan2(-e.dx, -e.dy); g.player.pitch = 0; });
+await p.waitForTimeout(500);
+await p.screenshot({ path: '/home/user/shots/door.png' });
+await p.keyboard.press('KeyE');
+await p.waitForFunction(() => window.__game.level.door.state === 'OPEN', null, { timeout: 30000 });
+await p.screenshot({ path: '/home/user/shots/open.png' });
+console.log(JSON.stringify(await p.evaluate(() => ({ door: window.__game.level.door.state, enemy: window.__game.level.enemy?.state }))));
+await p.keyboard.down('KeyW'); await p.waitForFunction(() => window.__game.mode !== 'play', null, { timeout: 30000 }).catch(()=>{}); await p.keyboard.up('KeyW');
+console.log('pos', JSON.stringify(await p.evaluate(() => { const g = window.__game; return { x: g.player.pos.x, z: g.player.pos.z, mode: g.mode, enemyDist: g.level?.enemy?.pos.distanceTo(g.player.pos) }; })));
+console.log(JSON.stringify(await p.evaluate(() => ({ mode: window.__game.mode, door: window.__game.level?.door.state }))));
+await p.waitForFunction(() => window.__game.run.depth > 0 || window.__game.mode === 'dead', null, { timeout: 40000 }).catch(()=>{}); await p.waitForTimeout(2000);
+console.log(JSON.stringify(await p.evaluate(() => ({ mode: window.__game.mode, level: window.__game.level?.def.id, depth: window.__game.run.depth, cleared: window.__game.save.stats.levelsCleared }))));
+await p.screenshot({ path: '/home/user/shots/next.png' });
+// creature close-up: start a new run in the lobby, put the Listener 3m in front of the camera
+await p.evaluate(() => { const g = window.__game; g.toMenu(); g.run.pool = ['lobby']; g.run.current = null; g.startRun(); });
+await p.waitForTimeout(2500);
+await p.evaluate(() => { const g = window.__game; const en = g.level.enemy; const pl = g.player; en.grace = 999;
+  const f = { x: -Math.sin(pl.yaw), z: -Math.cos(pl.yaw) }; en.pos.set(pl.pos.x + f.x * 3, 0, pl.pos.z + f.z * 3); en.facing.set(-f.x, 0, -f.z); });
+await p.waitForTimeout(800);
+await p.screenshot({ path: '/home/user/shots/creature.png' });
+console.log('ERRORS', JSON.stringify(errs.slice(0, 10)));
+await b.close();

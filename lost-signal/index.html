@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<meta name="theme-color" content="#0b0a07" />
+<title>THE LOST SIGNAL</title>
+  <script type="module" crossorigin src="./assets/index-gEmTyum8.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/three-BOkKjz2H.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-B76LXdmx.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div id="menu" class="screen">
+    <div class="title"><span>THE LOST</span><span>SIGNAL</span></div>
+    <div class="sub">vertical slice v0.1 &middot; Level 01: THE LOBBY</div>
+    <button id="play" class="big">PLAY</button>
+    <div class="row"><button id="openSettings">SETTINGS</button><button id="openStats">STATISTICS</button></div>
+    <div class="hint" id="controlsHint"></div>
+  </div>
+  <div id="settings" class="screen hidden"><h2>SETTINGS</h2>
+    <label>Sensitivity <input type="range" id="sSens" min="0.2" max="3" step="0.05"></label>
+    <label>Field of view <input type="range" id="sFov" min="60" max="95" step="1"></label>
+    <label>Volume <input type="range" id="sVol" min="0" max="1" step="0.05"></label>
+    <label>Quality <select id="sQual"><option value="low">Low (phones)</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <label><input type="checkbox" id="sBob"> Head bob / camera motion</label>
+    <label><input type="checkbox" id="sInv"> Invert Y</label>
+    <label><input type="checkbox" id="sFps"> Show FPS</label>
+    <button class="back">BACK</button></div>
+  <div id="stats" class="screen hidden"><h2>STATISTICS</h2><div id="statsBody"></div><button class="back">BACK</button></div>
+  <div id="pause" class="screen hidden"><h2>PAUSED</h2><button id="resume" class="big">RESUME</button><button id="quit">ABANDON RUN</button></div>
+  <div id="dead" class="screen hidden"><h2 class="red">SIGNAL LOST</h2><div id="deadBody"></div><button id="deadMenu" class="big">MAIN MENU</button></div>
+  <div id="card" class="hidden"><div id="cardTop"></div><div id="cardTitle"></div><div id="cardSub"></div></div>
+  <div id="hud" class="hidden">
+    <div id="cross"></div><div id="prompt"></div><div id="toast"></div>
+    <div id="bars"><div class="bar"><i id="stam"></i></div><div id="noise"><span></span><span></span><span></span><span></span></div></div>
+    <div id="inv"></div><div id="depth"></div><div id="fps"></div>
+  </div>
+  <div id="touch" class="hidden">
+    <div id="stick"><div id="knob"></div></div>
+    <div class="tbtns">
+      <div class="tbtn" id="bPause">II</div><div class="tbtn" id="bDrink">DRINK</div><div class="tbtn" id="bThrow">THROW</div>
+      <div class="tbtn" id="bCrouch">CROUCH</div><div class="tbtn" id="bRun">RUN</div><div class="tbtn big" id="bUse">USE</div>
+    </div>
+  </div>
+  <div id="loading" class="screen"><div class="sub">generating level&hellip;</div></div>
+</div>
+</body>
+</html>

@@ -25,6 +25,7 @@ import { ITEMS, RECIPES, STRUCTURES, TECH, DIRECTOR, SURVIVAL, SPECIALIZATIONS, 
 import { saveGame, loadGame, Settings, loadSettings, storeSettings } from '../save/Save';
 import { audio } from '../audio/Audio';
 import { Ctx } from './types';
+import { FX } from '../engine/FX';
 import { clamp } from './rng';
 
 export const QUALITY = {
@@ -40,7 +41,7 @@ export class Game implements Ctx {
   renderer: THREE.WebGLRenderer; scene = new THREE.Scene(); camera: THREE.PerspectiveCamera; settings: Settings = loadSettings(); state: GameState = 'boot';
   hf!: HeightField; terrain!: Terrain; sea!: THREE.Mesh; seaMat!: THREE.ShaderMaterial; sky!: SkySystem; weather!: Weather; veg!: Vegetation; landmarks!: Landmarks;
   colliders = new SpatialHash<Body>(8); player!: Player; input: Input; vm!: ViewModel; structures!: Structures; nav!: NavGrid; eco!: Ecosystem; raiders!: RaiderSystem;
-  proj!: Projectiles; defense!: Defense; director!: Director;
+  proj!: Projectiles; defense!: Defense; director!: Director; fx!: FX; hitMark = 0; private fireEmitters = new Map<number, any>();
   inv = new Inventory(SURVIVAL.baseSlots, SURVIVAL.baseCarry); gear: Record<string, string | null> = { bag: null, armor: null, feet: null }; hotSel = 0;
   tech = new Set<string>(); spec: SpecId | null = null; journal = new Set<string>(); visited = new Set<string>(); crafted = new Set<string>(); kills: Record<string, number> = {};
   questIdx = 0; sideDone = new Set<string>(); towers = new Set<string>(); reveal = new Uint8Array(64 * 64); pickups: Pickup[] = [];
@@ -56,7 +57,7 @@ export class Game implements Ctx {
     this.renderer.shadowMap.enabled = q.shadow > 0; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, innerWidth / innerHeight, 0.1, 5000); this.scene.add(this.camera);
     this.scene.fog = new THREE.FogExp2(0xbfe0f0, 0.0016); this.input = new Input(canvas); this.input.sensitivity = this.settings.sens; this.input.invertY = this.settings.invertY;
-    addEventListener('resize', () => { this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.renderer.setSize(innerWidth, innerHeight); });
+    addEventListener('resize', () => { this.fx?.setScale(innerHeight); this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix(); this.renderer.setSize(innerWidth, innerHeight); });
   }
   /** builds the island (async-chunked so the loading bar can update) */
   async buildWorld(progress: (p: number, label: string) => void) {
@@ -73,7 +74,8 @@ export class Game implements Ctx {
     progress(0.85, 'Навигация…'); await tick(); this.nav = new NavGrid(this.hf);
     this.structures = new Structures(this.hf, this.scene, (x, z, r) => this.colliders.query(x, z, r + 2).some((b) => !b.box && Math.hypot(b.x - x, b.z - z) < b.r + r && (b.ref as ResNode)?.alive !== false));
     this.player = new Player(this.camera, this.hf, [this.colliders, this.structures.hash], () => [...this.landmarks.walk, ...this.structures.surfaces()]);
-    this.vm = new ViewModel(this.camera); this.proj = new Projectiles(this.scene);
+    this.vm = new ViewModel(this.camera); this.proj = new Projectiles(this.scene); this.fx = new FX(this.scene); this.fx.setScale(innerHeight);
+    for (const f of this.landmarks.fires) { this.fx.emitter(f.clone().setY(f.y + 0.6), 'smoke', 2.2); this.fx.emitter(f.clone().setY(f.y + 0.5), 'ember', 3); }
     this.eco = new Ecosystem(this, this.scene); this.raiders = new RaiderSystem(this, this.scene, this.proj);
     this.defense = new Defense(this, this.structures, this.proj, this.raiders, this.eco); this.director = new Director(this, this.raiders, this.eco, this.weather, this.scene);
     progress(1, 'Готово'); this.state = 'menu'; this.loop();
@@ -155,10 +157,18 @@ export class Game implements Ctx {
   get quest() { return MAIN[this.questIdx]; }
   // ---------------- main loop ----------------
   private loop = () => {
-    requestAnimationFrame(this.loop); const dt = Math.min(0.05, this.clock.getDelta()); this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+    requestAnimationFrame(this.loop); const raw = this.clock.getDelta(); const dt = Math.min(0.1, raw); this.fps = this.fps * 0.95 + (1 / Math.max(raw, 1e-3)) * 0.05; this.autoRes(raw);
     if (this.state === 'menu' || this.state === 'boot') this.updateMenu(dt); else if (this.state === 'play') this.updatePlay(dt); else if (this.state === 'dead' || this.state === 'pause') this.updateEnv(dt * (this.state === 'pause' ? 0 : 1));
     this.renderer.render(this.scene, this.camera); this.ui?.frame(dt); this.input.endFrame();
   };
+  /** dynamic resolution: drops pixel ratio when frames are slow, restores when fast */
+  private resT = 0; private prScale = 1;
+  private autoRes(raw: number) {
+    if (this.state !== 'play') return; this.resT += raw; if (this.resT < 2) return; this.resT = 0;
+    const base = Math.min(devicePixelRatio, QUALITY[this.settings.quality].pr); let k = this.prScale;
+    if (this.fps < 28 && k > 0.5) k -= 0.1; else if (this.fps > 55 && k < 1) k += 0.1;
+    if (k !== this.prScale) { this.prScale = Math.round(k * 10) / 10; this.renderer.setPixelRatio(base * this.prScale); }
+  }
   private updateEnv(dt: number) {
     this.time += dt; const center = this.state === 'play' || this.state === 'dead' || this.state === 'pause' ? this.player.pos : this.camera.position;
     this.weather.update(dt, this.camera.position, this.director?.phase !== 'safe' || this.time > 200); this.rain = this.weather.rain; this.mist = this.weather.mist * 0.7;
@@ -211,8 +221,15 @@ export class Game implements Ctx {
     (this as any).powerInfo = pw;
     for (const s of this.structures.list) { if (s.station && s.built >= 1) { const r = tickStation(s.station, dt, this.craftMul * (s.def.id === 'rack' ? 0.4 : 1)); if (r && Math.hypot(s.x - p.pos.x, s.z - p.pos.z) < 30) audio.play('craft', s.obj.position, 0.5); }
       if ((s.def.id === 'planter' || s.def.id === 'collector') && s.built >= 1) s.grow = Math.min(1, (s.grow ?? 0) + dt / (s.def.id === 'planter' ? 240 : 150) * (s.def.id === 'collector' ? 1 + this.rain * 2 : 1)); }
+    for (const s of this.structures.list) { const lit = ['campfire', 'smelter', 'torch_post', 'fire_trap', 'generator'].includes(s.def.id); if ((lit || s.fire > 0) && !this.fireEmitters.has(s.uid)) {
+        const top = s.obj.position.clone().setY(s.y + (s.def.id === 'smelter' ? 2.9 : s.def.id === 'torch_post' ? 2.5 : s.def.id === 'generator' ? 2.3 : 0.8)); const ss = s;
+        const e1 = this.fx.emitter(top, 'smoke', s.def.id === 'torch_post' ? 0.6 : 1.6, () => ss.built >= 1 && (ss.fire > 0 || (ss.light ? ss.light.intensity > 0 : (ss.grow ?? 0) > 0)));
+        const e2 = this.fx.emitter(top.clone().setY(top.y - 0.2), 'ember', s.fire > 0 ? 6 : 1.5, () => ss.built >= 1 && (ss.fire > 0 || (!!ss.light && ss.light.intensity > 0)));
+        this.fireEmitters.set(s.uid, [e1, e2]); } }
+    for (const [uid, es] of this.fireEmitters) if (!this.structures.list.some((s) => s.uid === uid)) { es.forEach((e: any) => this.fx.removeEmitter(e)); this.fireEmitters.delete(uid); }
+    this.fx.update(dt, p.pos, this.weather.wind); this.hitMark = Math.max(0, this.hitMark - dt * 4);
     this.eco.update(dt); this.raiders.update(dt); this.defense.update(dt); this.director.update(dt, this.structures.level());
-    this.proj.update(dt, (x, z) => this.hf.at(x, z), (pr, prev) => this.projHit(pr, prev), (pr) => { if (pr.kind === 'stone') this.splash(pr); else audio.play('hit_wood', pr.pos, 0.3); });
+    this.proj.update(dt, (x, z) => this.hf.at(x, z), (pr, prev) => this.projHit(pr, prev), (pr) => { if (pr.kind === 'stone') this.splash(pr); else { audio.play('hit_wood', pr.pos, 0.3); const w = pr.pos.y < 0.05; this.fx.burst(w ? 'splash' : 'dust', pr.pos, w ? 8 : 4); } });
     // raid lifecycle
     if (this.raiders.raidActive && !this.raidSnapshot) { this.raidSnapshot = this.structures.list.length; audio.musicMode = 'raid'; }
     const bn = this.structures.banner; if (this.raiders.raidActive && bn && bn.hp <= 1) { for (const r of this.raiders.list) if (r.raid && r.state !== 'dead') { r.state = 'retreat'; r.path = null; } }
@@ -262,11 +279,11 @@ export class Game implements Ctx {
     const t = def.tool!; this.attackCd = t.rate; this.vm.attack(); audio.play('swing', undefined, 0.4); const p = this.player;
     if (p.stamina < 3) return; p.stamina -= 3;
     setTimeout(() => { const tg = this.aimTarget(t.range); if (!tg) return; const from = p.pos.clone();
-      if (tg.kind === 'c') { this.eco.damage(tg.ref, t.dmg * this.dmgMul, from); audio.play('hit_wood', tg.ref.pos, 0.5); this.wear(); }
-      else if (tg.kind === 'r') { this.raiders.damage(tg.ref, t.dmg * this.dmgMul, from); audio.play('hit_wood', tg.ref.pos, 0.6); this.wear(); }
+      if (tg.kind === 'c') { this.eco.damage(tg.ref, t.dmg * this.dmgMul, from); audio.play('hit_wood', tg.ref.pos, 0.5); this.fx.burst('blood', tg.ref.pos.clone().setY(tg.ref.pos.y + 0.7), 10); this.hitMark = 1; this.wear(); }
+      else if (tg.kind === 'r') { this.raiders.damage(tg.ref, t.dmg * this.dmgMul, from); audio.play('hit_wood', tg.ref.pos, 0.6); this.fx.burst('blood', tg.ref.pos.clone().setY(tg.ref.pos.y + 1.2), 12); this.hitMark = 1; this.wear(); }
       else if (tg.kind === 'n') { const n = tg.ref as ResNode; const info = NODE_INFO[n.type]; if (info.tool === 'hand') { this.notify('Соберите руками: E', 'info'); return; }
         const mult = info.tool === 'wood' ? t.wood : info.tool === 'stone' ? t.stone : t.ore; if (mult <= 0) { this.notify('Нужна кирка', 'warn'); return; }
-        this.discover(n.type); const dmg = 20 * mult; audio.play(info.tool === 'wood' ? 'chop' : 'mine', new THREE.Vector3(n.x, n.y + 1, n.z)); this.noise(n.x, n.z, 22, 'player');
+        this.discover(n.type); const dmg = 20 * mult; audio.play(info.tool === 'wood' ? 'chop' : 'mine', new THREE.Vector3(n.x, n.y + 1, n.z)); { const hp = this.camera.position.clone().lerp(new THREE.Vector3(n.x, this.camera.position.y - 0.3, n.z), 0.75); this.fx.burst(info.tool === 'wood' ? 'wood' : 'stone', hp, 9); if (info.tool !== 'wood') this.fx.burst('spark', hp, 3); if (n.type === 'palm' || n.type === 'jungle' || n.type === 'giant') this.fx.burst('leaf', new THREE.Vector3(n.x, n.y + 8 * n.scale, n.z), 6); } this.noise(n.x, n.z, 22, 'player');
         const first = Object.keys(info.drops)[0]; if (Math.random() < 0.35) this.give({ [first]: 1 }, 1);
         if (this.veg.damage(n, dmg, from, this.time)) { const drops = { ...info.drops }; for (const k in drops) drops[k] = Math.round(drops[k] * n.scale * this.gatherMul);
           if (n.type === 'palm' && Math.random() > 0.5) delete drops.coconut; if (n.type === 'boulder' && Math.random() < 0.3) drops.iron_ore = 1; this.give(drops);
@@ -280,19 +297,25 @@ export class Game implements Ctx {
     const dir = this.player.forward(new THREE.Vector3()); dir.x += (Math.random() - 0.5) * r.spread * 2; dir.y += (Math.random() - 0.5) * r.spread * 2;
     const from = this.camera.position.clone().addScaledVector(dir, 0.6); const kind = r.ammo === 'arrow' ? 'arrow' : r.ammo === 'bolt' ? 'bolt' : 'shot';
     this.proj.fire(kind, from, dir, r.speed * (0.4 + 0.6 * power), r.dmg * (0.4 + 0.6 * power) * this.dmgMul, 'player');
-    audio.play(eq === 'musket' ? 'musket' : 'bow'); this.noise(this.player.pos.x, this.player.pos.z, r.noise, 'combat'); this.wear();
+    audio.play(eq === 'musket' ? 'musket' : 'bow'); if (eq === 'musket') { this.fx.burst('muzzle', from.clone().addScaledVector(dir, 0.6), 8, dir.clone().multiplyScalar(2)); this.fx.burst('spark', from.clone().addScaledVector(dir, 0.5), 5, dir.clone().multiplyScalar(4)); } this.noise(this.player.pos.x, this.player.pos.z, r.noise, 'combat'); this.wear();
+  }
+  /** distance from point c to segment a-b (projectiles move several metres per frame; point tests tunnel through targets) */
+  private segDist(a: THREE.Vector3, b: THREE.Vector3, cx: number, cy: number, cz: number) {
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z; const L2 = abx * abx + aby * aby + abz * abz || 1e-6;
+    const t = Math.max(0, Math.min(1, ((cx - a.x) * abx + (cy - a.y) * aby + (cz - a.z) * abz) / L2));
+    return Math.hypot(a.x + abx * t - cx, a.y + aby * t - cy, a.z + abz * t - cz);
   }
   private projHit(pr: Proj, prev: THREE.Vector3): boolean {
-    if (pr.owner === 'enemy') { const p = this.player.pos; const c = p.clone().setY(p.y + 1); if (pr.pos.distanceTo(c) < 0.8) { this.hitPlayer(pr.dmg, prev); return true; }
+    if (pr.owner === 'enemy') { const p = this.player.pos; const c = p.clone().setY(p.y + 1); if (this.segDist(prev, pr.pos, c.x, c.y, c.z) < 0.6) { this.hitPlayer(pr.dmg, prev); return true; }
       for (const b of this.structures.hash.query(pr.pos.x, pr.pos.z, 2)) { const s = b.ref as Structure; if (!b.box || s.def.blocks === false) continue; const cs = Math.cos(-b.box.rot), sn = Math.sin(-b.box.rot); const lx = (pr.pos.x - b.x) * cs - (pr.pos.z - b.z) * sn, lz = (pr.pos.x - b.x) * sn + (pr.pos.z - b.z) * cs;
         if (Math.abs(lx) < b.box.hw && Math.abs(lz) < b.box.hd + 0.1 && pr.pos.y < (b.y1 ?? 0)) { audio.play('hit_wood', pr.pos, 0.4); return true; } } return false; }
     if (pr.kind === 'stone') return false;
-    for (const r of this.raiders.list) if (r.state !== 'dead' && pr.pos.distanceTo(r.pos.clone().setY(r.pos.y + 1.1)) < 0.75) { this.raiders.damage(r, pr.dmg, prev); audio.play('hit_wood', r.pos, 0.6); return true; }
-    for (const c of this.eco.list) if (c.state !== 'dead' && pr.pos.distanceTo(c.pos.clone().setY(c.pos.y + 0.6)) < c.def.radius + 0.4) { this.eco.damage(c, pr.dmg, prev); return true; }
+    for (const r of this.raiders.list) if (r.state !== 'dead' && this.segDist(prev, pr.pos, r.pos.x, r.pos.y + 1.0, r.pos.z) < (r.def.id === 'brute' || r.def.id === 'chief' ? 0.95 : 0.75)) { this.raiders.damage(r, pr.dmg, prev); audio.play('hit_wood', r.pos, 0.6); this.fx.burst('blood', r.pos.clone().setY(r.pos.y + 1.1), 10); if (pr.owner === 'player') this.hitMark = 1; return true; }
+    for (const c of this.eco.list) if (c.state !== 'dead' && this.segDist(prev, pr.pos, c.pos.x, c.pos.y + 0.6, c.pos.z) < c.def.radius + 0.35) { this.eco.damage(c, pr.dmg, prev); this.fx.burst('blood', c.pos.clone().setY(c.pos.y + 0.6), 8); if (pr.owner === 'player') this.hitMark = 1; return true; }
     for (const b of this.colliders.query(pr.pos.x, pr.pos.z, 2)) if (!b.box && Math.hypot(pr.pos.x - b.x, pr.pos.z - b.z) < b.r && pr.pos.y < this.hf.at(b.x, b.z) + 6) { audio.play('hit_wood', pr.pos, 0.3); return true; }
     return false;
   }
-  private splash(pr: Proj) { audio.play('impact', pr.pos); this.noise(pr.pos.x, pr.pos.z, 40, 'combat');
+  private splash(pr: Proj) { audio.play('impact', pr.pos); this.fx.burst('dust', pr.pos, 14); this.fx.burst('stone', pr.pos, 14); this.noise(pr.pos.x, pr.pos.z, 40, 'combat');
     for (const r of this.raiders.list) if (r.state !== 'dead') { const d = r.pos.distanceTo(pr.pos); if (d < pr.splash) this.raiders.damage(r, pr.dmg * (1 - d / pr.splash * 0.6), pr.pos); }
     for (const c of this.eco.list) if (c.state !== 'dead' && c.def.hostile) { const d = c.pos.distanceTo(pr.pos); if (d < pr.splash) this.eco.damage(c, pr.dmg * (1 - d / pr.splash * 0.6), pr.pos); } }
   private useFood() { const s = this.inv.slots[this.hotSel]; const id = s?.id; if (!id || !ITEMS[id].food) { this.notify('Выберите еду в панели быстрого доступа', 'info'); return; } this.inv.remove(id, 1); this.player.eat(ITEMS[id].food!); audio.play(id === 'water_flask' ? 'drink' : 'eat'); }
@@ -334,7 +357,7 @@ export class Game implements Ctx {
     if ((inp.hit('Mouse0') || this.ui?.touchPlace) && this.structures.ghostOk) {
       if (this.ui) this.ui.touchPlace = false;
       this.inv.pay(def.cost, this.baseStorage()); const g = this.structures.ghostPos; const s = this.structures.place(id, g.x, g.y, g.z, this.structures.ghostRotSnapped, 0);
-      this.veg.clearArea(g.x, g.z, Math.max(def.size[0], def.size[2]) * 0.6); audio.play('build', s.obj.position); this.noise(g.x, g.z, 25, 'build');
+      this.veg.clearArea(g.x, g.z, Math.max(def.size[0], def.size[2]) * 0.6); audio.play('build', s.obj.position); this.fx.burst('dust', s.obj.position.clone().setY(g.y + 0.3), 16); this.noise(g.x, g.z, 25, 'build');
       if (id === 'banner') { this.notify('Аванпост основан! Территория: ' + OUTPOST_LEVELS[0].radius + ' м', 'good'); this.spawnPoint.set(g.x + 2, g.y, g.z + 2); }
       if (id === 'bed') this.spawnPoint.set(g.x, g.y + 0.5, g.z);
       setTimeout(() => this.applyModifiers(), (def.buildTime + 0.5) * 1000);

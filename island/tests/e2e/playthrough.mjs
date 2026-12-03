@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 const URL = process.env.URL || 'http://localhost:4173/'; const OUT = process.env.OUT || 'shots'; const PHASE = process.env.PHASE || 'A';
 const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
-const page = await b.newPage({ viewport: { width: 960, height: 540 } }); const errors = [];
+const page = await b.newPage({ viewport: { width: 800, height: 450 } }); const errors = [];
 await page.addInitScript((q) => { if (!localStorage.getItem('if_settings')) localStorage.setItem('if_settings', JSON.stringify({ quality: q })); }, process.env.Q || 'medium');
 page.on('crash', () => console.log('PAGE CRASH'));
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message)); page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });

@@ -55,3 +55,10 @@ button{font:inherit;color:inherit;cursor:pointer;border:1px solid rgba(255,255,2
 #tAtk{right:30px;bottom:110px;width:calc(84px*var(--ts));height:calc(84px*var(--ts))}#tJump{right:130px;bottom:40px}#tRun{right:30px;bottom:30px}#tUse{right:140px;bottom:140px}#tEat{right:40px;bottom:210px}
 #tBuild{right:200px;top:14px}#tInv{right:250px;top:14px}#tCraft{right:300px;top:14px}#tMap{right:350px;top:14px}#tMenu{left:14px;top:60px}#tRot{right:210px;bottom:110px}
 @media (pointer:coarse){#cross{display:none}#mini{width:130px;height:130px}#quest{top:150px;width:200px;font-size:11px}.vitals{width:150px;bottom:auto;top:90px}#hot{bottom:auto;top:56px;transform:translateX(-50%) scale(.8)}.logo.big{font-size:38px}.menu{padding-left:5vw}}
+
+#hitm{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:26px;color:#fff;opacity:0;text-shadow:0 0 4px #f33}
+#bars{position:absolute;inset:0}.ebar{position:absolute;width:70px;height:5px;margin-left:-35px;background:rgba(0,0,0,.55);border-radius:3px;display:none}.ebar i{display:block;height:100%;background:#e0c060;border-radius:3px}.ebar.hostile i{background:#ff4a3a}
+.ebar small{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);font-size:10px;white-space:nowrap;text-shadow:0 1px 3px #000}
+#ring{position:absolute;top:50%;left:50%;width:0;height:0}#ring b{position:absolute;left:-9px;top:-9px;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:16px solid #ff4a3a;transform-origin:9px 9px;margin-top:0;filter:drop-shadow(0 0 3px #000)}
+#ring b{transform-origin:9px 130px;top:-130px}
+#ring i{position:absolute;left:-120px;top:-120px;width:240px;height:240px;border-radius:50%;border-top:6px solid rgba(255,40,30,.85);transform-origin:120px 120px}

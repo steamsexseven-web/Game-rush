@@ -37,7 +37,7 @@ export class UI {
       <div class="compass"><div id="cmp"></div></div><div id="zone"></div>
       <div id="timer"></div><div id="topinfo"></div>
       <div class="vitals"><div class="vb hp"><i></i><span>♥</span></div><div class="vb st"><i></i><span>⚡</span></div><div class="vb hu"><i></i><span>🍖</span></div><div class="vb th"><i></i><span>💧</span></div></div>
-      <div id="hot"></div><div id="cross">+</div><div id="prompt"></div><div id="buildhint"></div><div id="craftbar"><i></i></div>
+      <div id="hot"></div><div id="cross">+</div><div id="hitm">✕</div><div id="bars"></div><div id="ring"></div><div id="prompt"></div><div id="buildhint"></div><div id="craftbar"><i></i></div>
       <canvas id="mini" width="180" height="180"></canvas><div id="quest"></div><div id="vign"></div><div id="hurt"></div><div id="fps"></div>
       <div id="touch"></div></div><div id="panel"></div><div id="toasts"></div>`;
     this.hud = document.getElementById('hud')!; this.panelEl = document.getElementById('panel')!; this.toasts = document.getElementById('toasts')!; this.mini = document.getElementById('mini') as HTMLCanvasElement;
@@ -67,6 +67,9 @@ export class UI {
     const bh = document.getElementById('buildhint')!; bh.style.display = g.buildMode ? 'block' : 'none';
     const pr = document.getElementById('prompt')!; const t = !g.buildMode && !g.panel ? g.interactTarget() : null; pr.textContent = t ? `[E] ${t.label}` : ''; pr.style.display = t ? 'block' : 'none';
     const cb = document.getElementById('craftbar')!; cb.style.display = g.craftJob ? 'block' : 'none'; if (g.craftJob) (cb.firstElementChild as HTMLElement).style.width = (1 - g.craftJob.left / g.craftJob.total) * 100 + '%';
+    // hit marker, enemy health bars, threat arrows, hurt direction
+    (document.getElementById('hitm') as HTMLElement).style.opacity = String(g.hitMark);
+    this.drawBars(); this.drawRing();
     // compass
     const deg = ((-p.yaw * 180) / Math.PI + 3600) % 360; (document.getElementById('cmp') as HTMLElement).style.backgroundPositionX = -deg * 2 + 'px';
     this.hudT -= dt; if (this.hudT > 0) { this.drawMini(); return; } this.hudT = 0.25;
@@ -85,6 +88,25 @@ export class UI {
     const q = g.quest; document.getElementById('quest')!.innerHTML = q ? `<b>${q.title}</b><p>${q.text}</p>` : '<b>Все основные задания выполнены</b>';
     const f = document.getElementById('fps')!; f.style.display = g.settings.showFps ? 'block' : 'none'; f.textContent = Math.round(g.fps) + ' FPS';
     this.drawMini();
+  }
+  private barEls: HTMLElement[] = [];
+  private drawBars() {
+    const g = this.g, cam = g.camera, wrap = document.getElementById('bars')!; const list: { p: any; hp: number; max: number; name: string; hostile: boolean }[] = [];
+    for (const r of g.raiders.list) if (r.state !== 'dead' && (r.hp < r.def.hp || r.def.id === 'chief')) list.push({ p: r.pos, hp: r.hp, max: r.def.hp, name: r.def.name, hostile: true });
+    for (const c of g.eco.list) if (c.state !== 'dead' && c.hp < c.def.hp) list.push({ p: c.pos, hp: c.hp, max: c.def.hp, name: c.def.name, hostile: c.def.hostile });
+    let n = 0; const v = new (cam.position.constructor as any)();
+    for (const e of list) { const d = e.p.distanceTo(g.player.pos); if (d > 40) continue; v.copy(e.p); v.y += 2.2; v.project(cam); if (v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1) continue;
+      let el = this.barEls[n]; if (!el) { el = h('<div class="ebar"><small></small><i></i></div>'); wrap.appendChild(el); this.barEls.push(el); }
+      el.style.display = 'block'; el.style.left = ((v.x + 1) / 2) * innerWidth + 'px'; el.style.top = ((1 - v.y) / 2) * innerHeight + 'px'; el.style.opacity = String(Math.min(1, (40 - d) / 10));
+      (el.firstElementChild as HTMLElement).textContent = e.name; (el.lastElementChild as HTMLElement).style.width = Math.max(0, (e.hp / e.max) * 100) + '%'; el.classList.toggle('hostile', e.hostile); n++; }
+    for (let i = n; i < this.barEls.length; i++) this.barEls[i].style.display = 'none';
+  }
+  private drawRing() {
+    const g = this.g, ring = document.getElementById('ring')!; const p = g.player.pos; let html = '';
+    const threats = [...g.raiders.list.filter((r) => r.state !== 'dead' && (r.state === 'chase' || r.state === 'attack' || r.raid)).map((r) => r.pos), ...g.eco.list.filter((c) => c.def.hostile && c.state !== 'dead' && (c.state === 'chase' || c.state === 'stalk')).map((c) => c.pos)];
+    for (const t of threats) { const d = Math.hypot(t.x - p.x, t.z - p.z); if (d > 60) continue; const a = Math.atan2(t.x - p.x, t.z - p.z) - g.player.yaw + Math.PI; html += `<b style="transform:rotate(${(-a * 180) / Math.PI}deg);opacity:${Math.min(1, (60 - d) / 25)}"></b>`; }
+    if (g.hurtFlash > 0.05) html += `<i style="transform:rotate(${(-(g.player.hurtDir + Math.PI) * 180) / Math.PI}deg);opacity:${g.hurtFlash}"></i>`;
+    ring.innerHTML = html;
   }
   private drawMini() {
     const g = this.g, c = this.mini.getContext('2d')!; const p = g.player.pos; const S = 180, scale = 256 / WORLD_SIZE, view = 160; // metres radius
